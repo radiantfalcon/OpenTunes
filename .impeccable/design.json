@@ -1,0 +1,68 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-11-28T21:40:00+05:30",
+  "title": "Design System: OpenTunes",
+  "extensions": {
+    "colorMeta": {
+      "accent-primary": {
+        "role": "primary",
+        "displayName": "Electric Sky",
+        "canonical": "#8AB4F8",
+        "tonalRamp": ["#071324", "#0E2444", "#1B3B6B", "#325B9A", "#5784CB", "#8AB4F8", "#B4D0FC", "#E3EEFF"]
+      },
+      "bg-canvas": {
+        "role": "neutral",
+        "displayName": "Midnight Obsidian",
+        "canonical": "#05070B",
+        "tonalRamp": ["#000000", "#05070B", "#0C1018", "#141A26", "#222A3A", "#465066", "#8E98AB", "#F5F7FA"]
+      }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "Root tab screen headings." },
+      "headline": { "displayName": "Headline", "purpose": "Player track title and gallery headers." },
+      "title": { "displayName": "Title", "purpose": "Song row titles and sheet headers." },
+      "body": { "displayName": "Body", "purpose": "Artist subtitles and action labels." },
+      "label": { "displayName": "Label", "purpose": "Navigation pills, Speed Dial labels, and tabular speed/count figures." }
+    },
+    "shadows": [
+      { "name": "glass-floating", "value": "elevation 12dp", "purpose": "Separates floating pill bottom nav, mini-player, and compact download window from ambient canvas." },
+      { "name": "drag-lift", "value": "elevation 20dp", "purpose": "Lifts active playlist item during drag-to-reorder." }
+    ],
+    "motion": [
+      { "name": "snappy-tap", "value": "spring(dampingRatio=0.72, stiffness=520)", "purpose": "Immediate tactile press compression and rebound." },
+      { "name": "pill-morph", "value": "spring(dampingRatio=0.76, stiffness=380)", "purpose": "Sliding bottom nav pill, pager dot morph, and tab switches." },
+      { "name": "sheet-spring", "value": "spring(dampingRatio=0.82, stiffness=320)", "purpose": "Mini-player expand/collapse and Liquid Glass action sheets." },
+      { "name": "drag-lift", "value": "spring(dampingRatio=0.75, stiffness=420)", "purpose": "Playlist row lift scale and sibling displacement." }
+    ],
+    "breakpoints": [
+      { "name": "compact", "value": "360dp-599dp" },
+      { "name": "medium", "value": "600dp+" }
+    ]
+  },
+  "components": [],
+  "narrative": {
+    "northStar": "Refractive Midnight Studio",
+    "overview": "OpenTunes pairs a deep nocturnal OLED canvas with tactile Liquid Glass chrome and cover-art-reactive atmospheric depth.",
+    "keyCharacteristics": [
+      "Layered Liquid Glass Chrome",
+      "Cover-Art Ambient Atmosphere",
+      "Spring-Damped Physics Everywhere"
+    ],
+    "rules": [
+      { "name": "The Atmospheric Luminance Ceiling Rule", "body": "Extracted cover-art ambient gradient stops are clamped to L <= 0.26 and S <= 0.65.", "section": "colors" },
+      { "name": "The Glass Chrome vs. Content Plane Rule", "body": "Liquid Glass belongs strictly to floating chrome, Speed Dial overlay pills, sheets, and lifted drag rows.", "section": "colors" },
+      { "name": "The Tabular Digits Rule", "body": "Dynamic numeric readouts set fontFeatureSettings = tnum so updating numbers never jitter.", "section": "typography" }
+    ],
+    "dos": [
+      "Do keep every touch target at least 48dp x 48dp.",
+      "Do cancel and retarget Compose spring animations cleanly on rapid taps.",
+      "Do route all color tokens and spring specs through ui/theme/."
+    ],
+    "donts": [
+      "Don't render individual rectangular cards around every song row.",
+      "Don't place bright un-scrimmed text over vibrant gradient regions.",
+      "Don't copy YouTube Music logos or red branding.",
+      "Don't add clutter inside the 4-metric Compact Downloading Window."
+    ]
+  }
+}

@@ -1,0 +1,137 @@
+package com.opentunes.app.core.library
+
+import android.content.Context
+import android.content.SharedPreferences
+import com.opentunes.app.core.models.TrackMetadata
+import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.asStateFlow
+import org.json.JSONArray
+import org.json.JSONObject
+
+object PlaylistOrderStore {
+    private const val PREFS_NAME = "opentunes_playlist_orders"
+    private const val KEY_ORDERS = "playlist_orders_json"
+    private const val KEY_EXCLUDED = "playlist_excluded_json"
+
+    private var prefs: SharedPreferences? = null
+    private val orderMap = mutableMapOf<String, List<String>>()
+    private val excludedMap = mutableMapOf<String, MutableSet<String>>()
+
+    private val _revision = MutableStateFlow(0)
+    val revision = _revision.asStateFlow()
+
+    fun init(context: Context) {
+        prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        load()
+    }
+
+    @Synchronized
+    fun applyOrder(playlistKey: String, tracks: List<TrackMetadata>): List<TrackMetadata> {
+        val saved = orderMap[playlistKey].orEmpty()
+        val excluded = excludedMap[playlistKey].orEmpty()
+        return PlaylistOrderLogic.applyOrderAndExclusions(tracks, saved, excluded)
+    }
+
+    @Synchronized
+    fun saveOrder(playlistKey: String, orderedTracks: List<TrackMetadata>) {
+        orderMap[playlistKey] = orderedTracks.map { PlaylistOrderLogic.trackIdentityKey(it) }
+        persistOrders()
+        _revision.value += 1
+    }
+
+    @Synchronized
+    fun excludeFromPlaylist(playlistKey: String, track: TrackMetadata) {
+        val key = PlaylistOrderLogic.trackIdentityKey(track)
+        excludedMap.getOrPut(playlistKey) { mutableSetOf() }.add(key)
+        orderMap[playlistKey]?.let { currentOrder ->
+            orderMap[playlistKey] = currentOrder.filterNot { it == key }
+            persistOrders()
+        }
+        persistExclusions()
+        _revision.value += 1
+    }
+
+    @Synchronized
+    fun removeGlobally(track: TrackMetadata) {
+        val key = PlaylistOrderLogic.trackIdentityKey(track)
+        var changed = false
+        orderMap.keys.toList().forEach { playlist ->
+            val current = orderMap[playlist].orEmpty()
+            val updated = current.filterNot { it == key }
+            if (updated.size != current.size) {
+                orderMap[playlist] = updated
+                changed = true
+            }
+        }
+        excludedMap.values.forEach { set ->
+            if (set.remove(key)) changed = true
+        }
+        if (changed) {
+            persistOrders()
+            persistExclusions()
+            _revision.value += 1
+        }
+    }
+
+    @Synchronized
+    private fun load() {
+        val p = prefs ?: return
+        orderMap.clear()
+        excludedMap.clear()
+
+        p.getString(KEY_ORDERS, null)?.let { raw ->
+            try {
+                val root = JSONObject(raw)
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val arr = root.optJSONArray(k) ?: continue
+                    val list = mutableListOf<String>()
+                    for (i in 0 until arr.length()) {
+                        list.add(arr.getString(i))
+                    }
+                    orderMap[k] = list
+                }
+            } catch (_: Exception) {}
+        }
+
+        p.getString(KEY_EXCLUDED, null)?.let { raw ->
+            try {
+                val root = JSONObject(raw)
+                val keys = root.keys()
+                while (keys.hasNext()) {
+                    val k = keys.next()
+                    val arr = root.optJSONArray(k) ?: continue
+                    val set = mutableSetOf<String>()
+                    for (i in 0 until arr.length()) {
+                        set.add(arr.getString(i))
+                    }
+                    excludedMap[k] = set
+                }
+            } catch (_: Exception) {}
+        }
+        _revision.value += 1
+    }
+
+    private fun persistOrders() {
+        val p = prefs ?: return
+        val root = JSONObject()
+        for ((playlist, keys) in orderMap) {
+            val arr = JSONArray()
+            keys.forEach { arr.put(it) }
+            root.put(playlist, arr)
+        }
+        p.edit().putString(KEY_ORDERS, root.toString()).commit()
+    }
+
+    private fun persistExclusions() {
+        val p = prefs ?: return
+        val root = JSONObject()
+        for ((playlist, keys) in excludedMap) {
+            val arr = JSONArray()
+            keys.forEach { arr.put(it) }
+            root.put(playlist, arr)
+        }
+        p.edit().putString(KEY_EXCLUDED, root.toString()).commit()
+    }
+}

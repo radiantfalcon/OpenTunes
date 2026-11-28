@@ -92,13 +92,15 @@ object DownloadProgressAggregator {
     }
 
     fun parseSpeedMbPerSec(speedStr: String): Double {
-        val clean = speedStr.trim().uppercase(Locale.US)
+        val clean = speedStr.trim().replace(',', '.').uppercase(Locale.US)
         if (clean.isEmpty()) return 0.0
         val match = Regex("([0-9]+(?:\\.[0-9]+)?)").find(clean) ?: return 0.0
         val value = match.groupValues[1].toDoubleOrNull() ?: return 0.0
         return when {
-            clean.contains("KB/S") -> value / 1024.0
             clean.contains("GB/S") -> value * 1024.0
+            clean.contains("MB/S") -> value
+            clean.contains("KB/S") -> value / 1024.0
+            clean.contains("B/S") -> value / (1024.0 * 1024.0)
             else -> value
         }
     }

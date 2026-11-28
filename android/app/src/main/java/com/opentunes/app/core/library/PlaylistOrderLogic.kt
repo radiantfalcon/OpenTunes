@@ -11,15 +11,28 @@ object PlaylistOrderLogic {
             ?: track.title
     }
 
+    fun isPathInsideDirectory(baseDir: File, targetFile: File): Boolean {
+        val baseCanonical = baseDir.canonicalFile
+        val targetCanonical = targetFile.canonicalFile
+        if (targetCanonical == baseCanonical) return false
+        val basePrefix = baseCanonical.path.let { if (it.endsWith(File.separator)) it else "$it${File.separator}" }
+        return targetCanonical.path.startsWith(basePrefix)
+    }
+
     fun applyOrderAndExclusions(
         tracks: List<TrackMetadata>,
         savedOrderKeys: List<String>,
         excludedKeys: Set<String>
     ): List<TrackMetadata> {
+        val excludedNames = excludedKeys.mapNotNull { key ->
+            File(key).name.takeIf { it.isNotBlank() }
+        }.toSet()
+
         val visible = tracks.filterNot { track ->
             val key = trackIdentityKey(track)
             val fileName = track.sourceUrl?.let { File(it).name }
-            key in excludedKeys || (fileName != null && fileName in excludedKeys)
+            key in excludedKeys ||
+                (fileName != null && (fileName in excludedKeys || fileName in excludedNames))
         }
         if (savedOrderKeys.isEmpty()) return visible
 

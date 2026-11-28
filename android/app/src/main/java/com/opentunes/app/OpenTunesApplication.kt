@@ -15,6 +15,7 @@ class OpenTunesApplication : Application() {
         YouTubeMusicExtractor.init()
         LibraryRepository.init(this)
         com.opentunes.app.core.library.RecentlyPlayedManager.init(this)
+        com.opentunes.app.core.library.PlaylistOrderStore.init(this)
     }
 
     private fun createNotificationChannels() {

@@ -1,32 +1,67 @@
 package com.opentunes.app.ui.navigation
 
+import androidx.compose.animation.animateColorAsState
+import androidx.compose.animation.core.animateDpAsState
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.interaction.MutableInteractionSource
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxHeight
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.offset
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Download
-import androidx.compose.material.icons.filled.LibraryMusic
-import androidx.compose.material.icons.filled.Settings
+import androidx.compose.material.icons.rounded.Download
+import androidx.compose.material.icons.rounded.LibraryMusic
+import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
-import androidx.compose.material3.NavigationBarItemDefaults
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.drawBehind
-import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.graphics.vector.ImageVector
+import androidx.compose.ui.platform.LocalDensity
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import com.opentunes.app.ui.theme.AccentBlue
-import com.opentunes.app.ui.theme.ActiveIndicator
-import com.opentunes.app.ui.theme.GlassBorder
-import com.opentunes.app.ui.theme.GlassSurfaceDark
-import com.opentunes.app.ui.theme.PureBlack
+import androidx.compose.ui.unit.sp
+import com.opentunes.app.ui.theme.Glassmorphism
+import com.opentunes.app.ui.theme.LiquidGlassSurface
+import com.opentunes.app.ui.theme.LocalOpenTunesAccent
+import com.opentunes.app.ui.theme.LocalReducedMotion
+import com.opentunes.app.ui.theme.OpenTunesMotion
+import com.opentunes.app.ui.theme.TextPrimary
 import com.opentunes.app.ui.theme.TextSecondary
-import com.opentunes.app.ui.theme.White
+import com.opentunes.app.ui.theme.bouncyPress
 
-enum class AppTab(val label: String) {
-    DOWNLOAD("Download"),
-    LIBRARY("Library"),
-    SETTINGS("Settings")
+enum class AppTab(val label: String, val icon: ImageVector) {
+    DOWNLOAD("Download", Icons.Rounded.Download),
+    LIBRARY("Library", Icons.Rounded.LibraryMusic),
+    SETTINGS("Settings", Icons.Rounded.Settings)
 }
 
 @Composable
@@ -35,73 +70,124 @@ fun BottomNavBar(
     onTabSelected: (AppTab) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    NavigationBar(
-        modifier = modifier.drawBehind {
-            drawLine(
-                color = Color(0x28FFFFFF),
-                start = Offset(0f, 0f),
-                end = Offset(size.width, 0f),
-                strokeWidth = 1.dp.toPx()
-            )
-        },
-        containerColor = Color(0xF20F1014),
-        contentColor = White
+    val accent = LocalOpenTunesAccent.current
+    val reducedMotion = LocalReducedMotion.current
+    val fontScale = LocalDensity.current.fontScale
+    val capsuleHeight = if (fontScale > 1.25f) 64.dp + ((fontScale - 1.25f) * 18f).dp else 64.dp
+
+    Box(
+        modifier = modifier
+            .fillMaxWidth()
+            .padding(horizontal = 20.dp),
+        contentAlignment = Alignment.Center
     ) {
-        NavigationBarItem(
-            selected = currentTab == AppTab.DOWNLOAD,
-            onClick = { onTabSelected(AppTab.DOWNLOAD) },
-            icon = {
-                Icon(
-                    imageVector = Icons.Default.Download,
-                    contentDescription = "Download"
+        LiquidGlassSurface(
+            modifier = Modifier
+                .widthIn(max = 460.dp)
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = capsuleHeight)
+                .height(capsuleHeight),
+            shape = CircleShape,
+            tint = accent,
+            elevated = false,
+            shadowElevation = 16.dp
+        ) {
+            BoxWithConstraints(
+                modifier = Modifier
+                    .fillMaxSize()
+                    .padding(5.dp)
+            ) {
+                val tabs = AppTab.entries
+                val tabWidth = maxWidth / tabs.size
+                val indicatorOffset by animateDpAsState(
+                    targetValue = tabWidth * currentTab.ordinal,
+                    animationSpec = if (reducedMotion) snap() else OpenTunesMotion.PillMorphDpSpring,
+                    label = "BottomNavPillOffset"
                 )
-            },
-            label = { Text("Download") },
-            colors = NavigationBarItemDefaults.colors(
-                selectedIconColor = AccentBlue,
-                selectedTextColor = White,
-                unselectedIconColor = TextSecondary,
-                unselectedTextColor = TextSecondary,
-                indicatorColor = ActiveIndicator
-            )
-        )
 
-        NavigationBarItem(
-            selected = currentTab == AppTab.LIBRARY,
-            onClick = { onTabSelected(AppTab.LIBRARY) },
-            icon = {
-                Icon(
-                    imageVector = Icons.Default.LibraryMusic,
-                    contentDescription = "Library"
+                // Sliding Liquid Glass active tab pill
+                Box(
+                    modifier = Modifier
+                        .offset(x = indicatorOffset)
+                        .width(tabWidth)
+                        .fillMaxHeight()
+                        .clip(CircleShape)
+                        .background(
+                            Brush.verticalGradient(
+                                listOf(
+                                    accent.copy(alpha = 0.28f),
+                                    accent.copy(alpha = 0.14f)
+                                )
+                            )
+                        )
+                        .border(
+                            width = 0.9.dp,
+                            brush = Glassmorphism.glowBorder(accent, alpha = 0.62f),
+                            shape = CircleShape
+                        )
                 )
-            },
-            label = { Text("Library") },
-            colors = NavigationBarItemDefaults.colors(
-                selectedIconColor = AccentBlue,
-                selectedTextColor = White,
-                unselectedIconColor = TextSecondary,
-                unselectedTextColor = TextSecondary,
-                indicatorColor = ActiveIndicator
-            )
-        )
 
-        NavigationBarItem(
-            selected = currentTab == AppTab.SETTINGS,
-            onClick = { onTabSelected(AppTab.SETTINGS) },
-            icon = {
-                Icon(
-                    imageVector = Icons.Default.Settings,
-                    contentDescription = "Settings"
-                )
-            },
-            label = { Text("Settings") },
-            colors = NavigationBarItemDefaults.colors(
-                selectedIconColor = AccentBlue,
-                selectedTextColor = White,
-                unselectedIconColor = TextSecondary,
-                unselectedTextColor = TextSecondary,
-                indicatorColor = ActiveIndicator
-            )
-        )
+                Row(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .selectableGroup(),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    tabs.forEach { tab ->
+                        val isSelected = currentTab == tab
+                        val interactionSource = remember(tab) { MutableInteractionSource() }
+                        val iconScale by animateFloatAsState(
+                            targetValue = if (isSelected && !reducedMotion) 1.08f else 1f,
+                            animationSpec = OpenTunesMotion.SnappyTapSpring,
+                            label = "TabIconScale"
+                        )
+                        val contentTint by animateColorAsState(
+                            targetValue = if (isSelected) TextPrimary else TextSecondary,
+                            animationSpec = OpenTunesMotion.specOrSnap(reducedMotion, OpenTunesMotion.AmbientColorSpring),
+                            label = "TabContentTint"
+                        )
+
+                        Column(
+                            modifier = Modifier
+                                .weight(1f)
+                                .fillMaxHeight()
+                                .clip(CircleShape)
+                                .bouncyPress(interactionSource = interactionSource, pressedScale = 0.94f)
+                                .selectable(
+                                    selected = isSelected,
+                                    interactionSource = interactionSource,
+                                    indication = null,
+                                    role = Role.Tab,
+                                    onClick = { onTabSelected(tab) }
+                                ),
+                            horizontalAlignment = Alignment.CenterHorizontally,
+                            verticalArrangement = Arrangement.Center
+                        ) {
+                            Icon(
+                                imageVector = tab.icon,
+                                contentDescription = null,
+                                tint = if (isSelected) accent else contentTint,
+                                modifier = Modifier
+                                    .size(21.dp)
+                                    .graphicsLayer {
+                                        scaleX = iconScale
+                                        scaleY = iconScale
+                                    }
+                            )
+                            Spacer(modifier = Modifier.height(2.dp))
+                            Text(
+                                text = tab.label,
+                                color = contentTint,
+                                fontSize = 11.sp,
+                                fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
+                                maxLines = 1,
+                                softWrap = false,
+                                overflow = TextOverflow.Ellipsis
+                            )
+                        }
+                    }
+                }
+            }
+        }
     }
 }

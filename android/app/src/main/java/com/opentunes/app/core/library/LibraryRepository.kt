@@ -2,14 +2,18 @@ package com.opentunes.app.core.library
 
 import android.content.Context
 import android.media.MediaMetadataRetriever
+import android.media.MediaScannerConnection
 import com.opentunes.app.core.config.AppConfig
 import com.opentunes.app.core.models.TrackMetadata
+import com.opentunes.app.service.MusicPlayerManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
@@ -22,6 +26,7 @@ data class CachedTrack(
 
 object LibraryRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+    private val mutationMutex = Mutex()
     private lateinit var appContext: Context
 
     private val _tracks = MutableStateFlow<List<TrackMetadata>>(emptyList())
@@ -38,7 +43,6 @@ object LibraryRepository {
 
     fun init(context: Context) {
         appContext = context.applicationContext
-        // Initial scan at app startup in background
         rescan()
     }
 
@@ -52,82 +56,201 @@ object LibraryRepository {
         scope.launch {
             if (!file.exists() || file.length() < 10_000) return@launch
             val enriched = enrichFile(file)
-            cache[file.absolutePath] = CachedTrack(file.lastModified(), file.length(), enriched)
+            mutationMutex.withLock {
+                if (!file.exists()) return@withLock
+                cache[file.absolutePath] = CachedTrack(file.lastModified(), file.length(), enriched)
 
-            // Insert or update in tracks list
-            val currentList = _tracks.value.toMutableList()
-            val existingIndex = currentList.indexOfFirst { it.sourceUrl == file.absolutePath }
-            if (existingIndex >= 0) {
-                currentList[existingIndex] = enriched
-            } else {
-                currentList.add(enriched)
+                val currentList = _tracks.value.toMutableList()
+                val existingIndex = currentList.indexOfFirst { it.sourceUrl == file.absolutePath }
+                if (existingIndex >= 0) {
+                    currentList[existingIndex] = enriched
+                } else {
+                    currentList.add(enriched)
+                }
+
+                val sorted = sortFiles(currentList)
+                _tracks.value = sorted
+                _trackCount.value = sorted.size
             }
-
-            val sorted = sortFiles(currentList)
-            _tracks.value = sorted
-            _trackCount.value = sorted.size
         }
+    }
+
+    suspend fun deleteTrack(track: TrackMetadata): Boolean = withContext(Dispatchers.IO) {
+        val path = track.sourceUrl?.takeIf { it.isNotBlank() } ?: return@withContext false
+        val baseDir = File(AppConfig.options.value.outputDir).canonicalFile
+        val file = File(path).canonicalFile
+
+        if (!PlaylistOrderLogic.isPathInsideDirectory(baseDir, file)) {
+            return@withContext false
+        }
+        if (!file.exists() || !file.isFile) {
+            return@withContext false
+        }
+        if (!file.delete()) {
+            return@withContext false
+        }
+
+        val lrcFile = File(file.parentFile, "${file.nameWithoutExtension}.lrc")
+        if (lrcFile.exists() && PlaylistOrderLogic.isPathInsideDirectory(baseDir, lrcFile)) {
+            lrcFile.delete()
+        }
+
+        mutationMutex.withLock {
+            cache.remove(file.absolutePath)
+            cache.remove(path)
+            val updated = _tracks.value.filterNot {
+                it.sourceUrl == path || it.sourceUrl == file.absolutePath
+            }
+            _tracks.value = updated
+            _trackCount.value = updated.size
+        }
+
+        PlaylistOrderStore.removeGlobally(track)
+        RecentlyPlayedManager.removeTrack(track)
+        MusicPlayerManager.removeTrackFromQueue(track)
+
+        if (::appContext.isInitialized) {
+            MediaScannerConnection.scanFile(appContext, arrayOf(file.absolutePath), null, null)
+        }
+        true
+    }
+
+    suspend fun removeTrackFromPlaylist(playlistName: String, track: TrackMetadata): Boolean = withContext(Dispatchers.IO) {
+        val path = track.sourceUrl?.takeIf { it.isNotBlank() } ?: return@withContext false
+        val baseDir = File(AppConfig.options.value.outputDir).canonicalFile
+        val file = File(path).canonicalFile
+        val parent = file.parentFile?.canonicalFile
+
+        if (!PlaylistOrderLogic.isPathInsideDirectory(baseDir, file)) {
+            return@withContext false
+        }
+
+        val isDirectPlaylistMember = parent != null &&
+            parent.parentFile?.canonicalFile == baseDir &&
+            parent.name == playlistName
+
+        if (isDirectPlaylistMember && file.exists() && file.isFile) {
+            val destFile = resolveNonCollidingTarget(baseDir, file.name)
+            if (file.renameTo(destFile)) {
+                val oldLrc = File(file.parentFile, "${file.nameWithoutExtension}.lrc")
+                if (oldLrc.exists()) {
+                    oldLrc.renameTo(File(baseDir, "${destFile.nameWithoutExtension}.lrc"))
+                }
+
+                val updatedTrack = mutationMutex.withLock {
+                    val cached = cache.remove(file.absolutePath) ?: cache.remove(path)
+                    val resolved = (cached?.metadata ?: track).copy(
+                        sourceUrl = destFile.absolutePath,
+                        sourceId = destFile.absolutePath
+                    )
+                    cache[destFile.absolutePath] = CachedTrack(destFile.lastModified(), destFile.length(), resolved)
+
+                    val updatedList = sortFiles(_tracks.value.map {
+                        if (it.sourceUrl == path || it.sourceUrl == file.absolutePath) resolved else it
+                    })
+                    _tracks.value = updatedList
+                    _trackCount.value = updatedList.size
+                    resolved
+                }
+
+                PlaylistOrderStore.removeFromPlaylistOrder(playlistName, path)
+                RecentlyPlayedManager.updateTrackPath(path, updatedTrack)
+                MusicPlayerManager.updateTrackPath(path, updatedTrack)
+
+                if (::appContext.isInitialized) {
+                    MediaScannerConnection.scanFile(
+                        appContext,
+                        arrayOf(file.absolutePath, destFile.absolutePath),
+                        null,
+                        null
+                    )
+                }
+                return@withContext true
+            }
+        }
+
+        PlaylistOrderStore.excludeFromPlaylist(playlistName, track)
+        true
+    }
+
+    private fun resolveNonCollidingTarget(dir: File, fileName: String): File {
+        var candidate = File(dir, fileName)
+        if (!candidate.exists()) return candidate
+        val base = candidate.nameWithoutExtension
+        val ext = candidate.extension
+        var counter = 1
+        while (candidate.exists()) {
+            val numbered = if (ext.isNotEmpty()) "$base ($counter).$ext" else "$base ($counter)"
+            candidate = File(dir, numbered)
+            counter++
+        }
+        return candidate
     }
 
     private suspend fun scanInternal(force: Boolean) = withContext(Dispatchers.IO) {
         if (_isScanning.value) return@withContext
         _isScanning.value = true
+        try {
+            val outputDir = AppConfig.options.value.outputDir
+            val baseDir = File(outputDir)
 
-        val outputDir = AppConfig.options.value.outputDir
-        val baseDir = File(outputDir)
-
-        if (!baseDir.exists() || !baseDir.isDirectory) {
-            _tracks.value = emptyList()
-            _trackCount.value = 0
-            _isScanning.value = false
-            return@withContext
-        }
-
-        val files = baseDir.walkTopDown()
-            .filter { it.isFile && it.extension.lowercase() in audioExtensions }
-            .toList()
-
-        // Phase 1: Instant Fast-Path Emit (<10ms)
-        val initialTracks = mutableListOf<TrackMetadata>()
-        val filesToEnrich = mutableListOf<File>()
-
-        for (f in files) {
-            val cached = cache[f.absolutePath]
-            if (!force && cached != null && cached.lastModified == f.lastModified() && cached.fileSize == f.length()) {
-                initialTracks.add(cached.metadata)
-            } else {
-                val fastTrack = fastMetadataFromFile(f)
-                initialTracks.add(fastTrack)
-                filesToEnrich.add(f)
+            if (!baseDir.exists() || !baseDir.isDirectory) {
+                mutationMutex.withLock {
+                    _tracks.value = emptyList()
+                    _trackCount.value = 0
+                }
+                return@withContext
             }
-        }
 
-        val fastSorted = sortFiles(initialTracks)
-        _tracks.value = fastSorted
-        _trackCount.value = fastSorted.size
+            val files = baseDir.walkTopDown()
+                .filter { it.isFile && it.extension.lowercase() in audioExtensions }
+                .toList()
 
-        // If all files were already cached and up to date, finish immediately
-        if (filesToEnrich.isEmpty()) {
+            val initialTracks = mutableListOf<TrackMetadata>()
+            val filesToEnrich = mutableListOf<File>()
+
+            for (f in files) {
+                val cached = cache[f.absolutePath]
+                if (!force && cached != null && cached.lastModified == f.lastModified() && cached.fileSize == f.length()) {
+                    initialTracks.add(cached.metadata)
+                } else {
+                    initialTracks.add(fastMetadataFromFile(f))
+                    filesToEnrich.add(f)
+                }
+            }
+
+            val fastSorted = sortFiles(initialTracks)
+            mutationMutex.withLock {
+                _tracks.value = fastSorted
+                _trackCount.value = fastSorted.size
+            }
+
+            if (filesToEnrich.isEmpty()) return@withContext
+
+            val enrichedMap = mutableMapOf<String, TrackMetadata>()
+            for (f in filesToEnrich) {
+                if (!f.exists()) continue
+                val enriched = enrichFile(f)
+                cache[f.absolutePath] = CachedTrack(f.lastModified(), f.length(), enriched)
+                enrichedMap[f.absolutePath] = enriched
+            }
+
+            mutationMutex.withLock {
+                val finalList = _tracks.value.mapNotNull { track ->
+                    val path = track.sourceUrl
+                    if (path != null && !File(path).exists()) {
+                        null
+                    } else {
+                        enrichedMap[path] ?: track
+                    }
+                }
+                val finalSorted = sortFiles(finalList)
+                _tracks.value = finalSorted
+                _trackCount.value = finalSorted.size
+            }
+        } finally {
             _isScanning.value = false
-            return@withContext
         }
-
-        // Phase 2: Background MMR Enrichment
-        val enrichedMap = mutableMapOf<String, TrackMetadata>()
-        for (f in filesToEnrich) {
-            val enriched = enrichFile(f)
-            cache[f.absolutePath] = CachedTrack(f.lastModified(), f.length(), enriched)
-            enrichedMap[f.absolutePath] = enriched
-        }
-
-        // Update list with enriched tags & cover art
-        val finalList = _tracks.value.map { track ->
-            enrichedMap[track.sourceUrl] ?: track
-        }
-        val finalSorted = sortFiles(finalList)
-        _tracks.value = finalSorted
-        _trackCount.value = finalSorted.size
-        _isScanning.value = false
     }
 
     private fun fastMetadataFromFile(f: File): TrackMetadata {
@@ -138,11 +261,9 @@ object LibraryRepository {
         if (fileName.contains(" - ")) {
             val parts = fileName.split(" - ")
             if (parts.size >= 3) {
-                // "001 - Title - Artist"
                 title = parts[1].trim()
                 artist = parts.subList(2, parts.size).joinToString(" - ").trim()
             } else if (parts.size == 2) {
-                // Check if part 0 is just numbers: "001 - Title" vs "Title - Artist"
                 if (parts[0].trim().matches(Regex("^\\d+$"))) {
                     title = parts[1].trim()
                 } else {
@@ -213,7 +334,6 @@ object LibraryRepository {
 
             mmr.release()
         } catch (_: Exception) {
-            // Fallback to name parsing if tags unreadable
             if (title == fileName && fileName.contains(" - ")) {
                 val parts = fileName.split(" - ")
                 if (parts.size >= 3) {

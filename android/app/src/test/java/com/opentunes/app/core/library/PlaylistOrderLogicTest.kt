@@ -2,7 +2,10 @@ package com.opentunes.app.core.library
 
 import com.opentunes.app.core.models.TrackMetadata
 import org.junit.Assert.assertEquals
+import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.io.File
 
 class PlaylistOrderLogicTest {
 
@@ -28,9 +31,9 @@ class PlaylistOrderLogicTest {
     }
 
     @Test
-    fun `applyOrderAndExclusions filters excluded tracks cleanly`() {
+    fun `applyOrderAndExclusions filters excluded tracks across path prefix shifts`() {
         val tracks = listOf(track("001_Alpha"), track("002_Beta"), track("003_Gamma"))
-        val excluded = setOf("/storage/emulated/0/Music/OpenTunes/Chill/002_Beta.mp3")
+        val excluded = setOf("/old/storage/Chill/002_Beta.mp3")
         val filtered = PlaylistOrderLogic.applyOrderAndExclusions(tracks, emptyList(), excluded)
         assertEquals(listOf("001_Alpha", "003_Gamma"), filtered.map { it.title })
     }
@@ -43,5 +46,26 @@ class PlaylistOrderLogicTest {
 
         val outOfBounds = PlaylistOrderLogic.moveTrack(tracks, -1, 5)
         assertEquals(listOf("A", "B", "C"), outOfBounds.map { it.title })
+    }
+
+    @Test
+    fun `applyOrderAndExclusions matches by filename fallback when base path shifts`() {
+        val tracks = listOf(track("001_Alpha"), track("002_Beta"))
+        val savedOrderWithOldPrefix = listOf("/old/storage/Chill/002_Beta.mp3")
+        val ordered = PlaylistOrderLogic.applyOrderAndExclusions(tracks, savedOrderWithOldPrefix, emptySet())
+        assertEquals(listOf("002_Beta", "001_Alpha"), ordered.map { it.title })
+    }
+
+    @Test
+    fun `isPathInsideDirectory enforces strict confinement within base output directory`() {
+        val base = File("/tmp/opentunes_test_base")
+        val child = File("/tmp/opentunes_test_base/Chill/song.mp3")
+        val traversal = File("/tmp/opentunes_test_base/../etc/passwd")
+        val siblingPrefix = File("/tmp/opentunes_test_base_other/song.mp3")
+
+        assertTrue(PlaylistOrderLogic.isPathInsideDirectory(base, child))
+        assertFalse(PlaylistOrderLogic.isPathInsideDirectory(base, base))
+        assertFalse(PlaylistOrderLogic.isPathInsideDirectory(base, traversal))
+        assertFalse(PlaylistOrderLogic.isPathInsideDirectory(base, siblingPrefix))
     }
 }

@@ -33,7 +33,7 @@ fun SplashScreen(onSplashFinished: () -> Unit) {
     ) {
         Image(
             painter = painterResource(id = R.drawable.ic_cli_logo),
-            contentDescription = "OpenTunes CLI Logo",
+            contentDescription = "OpenTunes",
             contentScale = ContentScale.Fit,
             modifier = Modifier.fillMaxWidth(0.92f)
         )

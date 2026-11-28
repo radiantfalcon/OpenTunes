@@ -1,227 +1,392 @@
 package com.opentunes.app.ui.player
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.tween
+import androidx.compose.animation.core.Animatable
+import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.ExperimentalFoundationApi
 import androidx.compose.foundation.background
+import androidx.compose.foundation.basicMarquee
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
+import androidx.compose.foundation.gestures.awaitEachGesture
+import androidx.compose.foundation.gestures.awaitFirstDown
+import androidx.compose.foundation.gestures.awaitTouchSlopOrCancellation
+import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.defaultMinSize
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
-import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.filled.Pause
-import androidx.compose.material.icons.filled.PlayArrow
-import androidx.compose.material.icons.filled.SkipNext
-import androidx.compose.material.icons.filled.SkipPrevious
+import androidx.compose.material.icons.rounded.MusicNote
+import androidx.compose.material.icons.rounded.Pause
+import androidx.compose.material.icons.rounded.PlayArrow
+import androidx.compose.material.icons.rounded.SkipNext
 import androidx.compose.material3.Icon
-import androidx.compose.material3.IconButton
-import androidx.compose.material3.LinearProgressIndicator
-import androidx.compose.material3.Slider
-import androidx.compose.material3.SliderDefaults
-import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableFloatStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.pointerInput
+import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.semantics.CustomAccessibilityAction
+import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.opentunes.app.service.MusicPlayerManager
-import com.opentunes.app.ui.theme.AccentBlue
-import com.opentunes.app.ui.theme.DarkCard
+import com.opentunes.app.ui.theme.AmbientPalette
 import com.opentunes.app.ui.theme.Glassmorphism
+import com.opentunes.app.ui.theme.LiquidGlassSurface
+import com.opentunes.app.ui.theme.LocalOpenTunesAccent
+import com.opentunes.app.ui.theme.LocalReducedMotion
+import com.opentunes.app.ui.theme.OpenTunesMotion
+import com.opentunes.app.ui.theme.TextPrimary
 import com.opentunes.app.ui.theme.TextSecondary
-import com.opentunes.app.ui.theme.White
+import com.opentunes.app.ui.theme.bouncyPress
+import kotlinx.coroutines.launch
+import kotlin.math.abs
 
+@OptIn(ExperimentalFoundationApi::class)
 @Composable
-fun MiniPlayerBar(modifier: Modifier = Modifier) {
+fun MiniPlayerBar(
+    ambientPalette: AmbientPalette,
+    modifier: Modifier = Modifier
+) {
     val track by MusicPlayerManager.currentTrack.collectAsState()
     val isPlaying by MusicPlayerManager.isPlaying.collectAsState()
     val position by MusicPlayerManager.currentPosition.collectAsState()
     val duration by MusicPlayerManager.duration.collectAsState()
 
-    if (track == null) return
+    val currentTrack = track ?: return
+    val accent = LocalOpenTunesAccent.current
+    val reducedMotion = LocalReducedMotion.current
+    val scope = rememberCoroutineScope()
 
-    val progress = if (duration > 0) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
-    var isDragging by remember { mutableStateOf(false) }
-    var dragProgress by remember { mutableFloatStateOf(0f) }
+    val rawProgress = if (duration > 0L) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
+    val animatedProgress by animateFloatAsState(
+        targetValue = rawProgress,
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.9f, stiffness = 180f),
+        label = "MiniPlayerProgress"
+    )
+
+    val swipeOffsetX = remember { Animatable(0f) }
+    val capsuleInteraction = remember { MutableInteractionSource() }
+    val playInteraction = remember { MutableInteractionSource() }
+    val nextInteraction = remember { MutableInteractionSource() }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 8.dp, vertical = 4.dp)
-            .clip(RoundedCornerShape(18.dp))
-            .background(
-                Brush.verticalGradient(
-                    listOf(
-                        Color(0xE61E222D),
-                        Color(0xF212141A)
-                    )
-                ),
-                RoundedCornerShape(18.dp)
-            )
-            .border(
-                width = 1.dp,
-                brush = Glassmorphism.specularBorder(0.38f, 0.12f),
-                shape = RoundedCornerShape(18.dp)
-            )
-            .clickable { MusicPlayerManager.setFullScreenPlayerVisible(true) }
+            .padding(horizontal = 14.dp),
+        contentAlignment = Alignment.Center
     ) {
-        Column(modifier = Modifier.fillMaxWidth()) {
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(start = 12.dp, end = 8.dp, top = 8.dp, bottom = 4.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.SpaceBetween
-            ) {
-                AnimatedContent(
-                    targetState = track,
-                    transitionSpec = {
-                        fadeIn(tween(250)) togetherWith fadeOut(tween(250))
-                    },
-                    modifier = Modifier.weight(1f),
-                    label = "MiniPlayerTrackTransition"
-                ) { currentTrack ->
-                    Row(
-                        modifier = Modifier.fillMaxWidth(),
-                        verticalAlignment = Alignment.CenterVertically
-                    ) {
-                        AsyncImage(
-                            model = currentTrack?.coverUrl,
-                            contentDescription = "Cover Art",
-                            modifier = Modifier
-                                .size(44.dp)
-                                .clip(RoundedCornerShape(10.dp))
-                                .border(1.dp, Color(0x22FFFFFF), RoundedCornerShape(10.dp))
-                                .background(Color.DarkGray),
-                            contentScale = ContentScale.Crop
-                        )
-
-                        Spacer(modifier = Modifier.width(12.dp))
-
-                        Column(modifier = Modifier.weight(1f)) {
-                            Text(
-                                text = currentTrack?.title ?: "",
-                                color = White,
-                                fontWeight = FontWeight.SemiBold,
-                                fontSize = 14.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
-                            Text(
-                                text = currentTrack?.artistStr ?: "",
-                                color = TextSecondary,
-                                fontSize = 12.sp,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis
-                            )
+        LiquidGlassSurface(
+            modifier = Modifier
+                .widthIn(max = 540.dp)
+                .fillMaxWidth()
+                .defaultMinSize(minHeight = 64.dp)
+                .graphicsLayer {
+                    translationX = swipeOffsetX.value
+                }
+                .bouncyPress(capsuleInteraction, pressedScale = 0.985f)
+                .pointerInput(currentTrack.sourceUrl, reducedMotion) {
+                    awaitEachGesture {
+                        val down = awaitFirstDown(requireUnconsumed = false)
+                        var totalX = 0f
+                        var totalY = 0f
+                        var lockedAxis = 0
+                        try {
+                            val slop = awaitTouchSlopOrCancellation(down.id) { change, over ->
+                                if (abs(over.x) > abs(over.y)) {
+                                    lockedAxis = 1
+                                    totalX = over.x
+                                } else {
+                                    lockedAxis = 2
+                                    totalY = over.y
+                                }
+                                change.consume()
+                            }
+                            if (slop != null) {
+                                val pointerId = slop.id
+                                while (true) {
+                                    val event = awaitPointerEvent()
+                                    val dragEvent = event.changes.firstOrNull { it.id == pointerId } ?: break
+                                    if (!dragEvent.pressed) break
+                                    val delta = dragEvent.positionChange()
+                                    if (lockedAxis == 1) {
+                                        dragEvent.consume()
+                                        totalX += delta.x
+                                        if (!reducedMotion) {
+                                            scope.launch {
+                                                swipeOffsetX.snapTo((totalX * 0.45f).coerceIn(-68f, 68f))
+                                            }
+                                        }
+                                    } else if (lockedAxis == 2) {
+                                        dragEvent.consume()
+                                        totalY += delta.y
+                                    }
+                                }
+                                if (lockedAxis == 1) {
+                                    if (totalX < -95f) {
+                                        MusicPlayerManager.skipNext()
+                                    } else if (totalX > 95f) {
+                                        MusicPlayerManager.skipPrevious()
+                                    }
+                                } else if (lockedAxis == 2 && totalY < -72f) {
+                                    MusicPlayerManager.setFullScreenPlayerVisible(true)
+                                }
+                            }
+                        } finally {
+                            if (lockedAxis == 1) {
+                                scope.launch {
+                                    swipeOffsetX.animateTo(0f, OpenTunesMotion.SnappyTapSpring)
+                                }
+                            }
                         }
                     }
                 }
-
-                Row(verticalAlignment = Alignment.CenterVertically) {
-                    IconButton(onClick = { MusicPlayerManager.skipPrevious() }) {
-                        Icon(
-                            imageVector = Icons.Default.SkipPrevious,
-                            contentDescription = "Previous",
-                            tint = White,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-
-                    IconButton(onClick = { MusicPlayerManager.togglePlayPause() }) {
-                        Icon(
-                            imageVector = if (isPlaying) Icons.Default.Pause else Icons.Default.PlayArrow,
-                            contentDescription = if (isPlaying) "Pause" else "Play",
-                            tint = White,
-                            modifier = Modifier.size(28.dp)
-                        )
-                    }
-
-                    IconButton(onClick = { MusicPlayerManager.skipNext() }) {
-                        Icon(
-                            imageVector = Icons.Default.SkipNext,
-                            contentDescription = "Next",
-                            tint = White,
-                            modifier = Modifier.size(24.dp)
-                        )
-                    }
-                }
-            }
-
-            // Interactive Progress Bar
-            Row(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .padding(horizontal = 12.dp, vertical = 2.dp),
-                verticalAlignment = Alignment.CenterVertically
-            ) {
-                Text(
-                    text = formatTime(position),
-                    color = TextSecondary,
-                    fontSize = 10.sp
-                )
-
-                Slider(
-                    value = if (isDragging) dragProgress else progress,
-                    onValueChange = {
-                        isDragging = true
-                        dragProgress = it
-                    },
-                    onValueChangeFinished = {
-                        isDragging = false
-                        if (duration > 0) {
-                            MusicPlayerManager.seekTo((dragProgress * duration).toLong())
+                .semantics {
+                    contentDescription = "Now playing ${currentTrack.title} by ${currentTrack.artistStr}. Tap to open player."
+                    customActions = listOf(
+                        CustomAccessibilityAction("Previous track") {
+                            MusicPlayerManager.skipPrevious()
+                            true
+                        },
+                        CustomAccessibilityAction("Next track") {
+                            MusicPlayerManager.skipNext()
+                            true
                         }
-                    },
-                    modifier = Modifier
-                        .weight(1f)
-                        .height(18.dp)
-                        .padding(horizontal = 8.dp),
-                    colors = SliderDefaults.colors(
-                        thumbColor = AccentBlue,
-                        activeTrackColor = AccentBlue,
-                        inactiveTrackColor = Color(0xFF38383A)
                     )
-                )
+                }
+                .clickable(
+                    interactionSource = capsuleInteraction,
+                    indication = null,
+                    role = Role.Button,
+                    onClickLabel = "Expand full player",
+                    onClick = { MusicPlayerManager.setFullScreenPlayerVisible(true) }
+                ),
+            shape = CircleShape,
+            tint = ambientPalette.primaryGlow,
+            elevated = true,
+            shadowElevation = 18.dp,
+            borderBrush = Glassmorphism.glowBorder(accent, alpha = 0.48f)
+        ) {
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .drawWithContent {
+                        drawContent()
+                        val insetX = 28.dp.toPx()
+                        val trackY = size.height - 2.dp.toPx()
+                        val usableWidth = (size.width - insetX * 2f).coerceAtLeast(0f)
+                        if (usableWidth > 0f) {
+                            drawLine(
+                                color = Color.White.copy(alpha = 0.40f),
+                                start = Offset(insetX, trackY),
+                                end = Offset(insetX + usableWidth, trackY),
+                                strokeWidth = 2.dp.toPx(),
+                                cap = StrokeCap.Round
+                            )
+                            val activeEnd = insetX + usableWidth * animatedProgress
+                            if (animatedProgress > 0.002f) {
+                                drawLine(
+                                    color = accent.copy(alpha = 0.30f),
+                                    start = Offset(insetX, trackY),
+                                    end = Offset(activeEnd, trackY),
+                                    strokeWidth = 4.5.dp.toPx(),
+                                    cap = StrokeCap.Round
+                                )
+                                drawLine(
+                                    color = accent,
+                                    start = Offset(insetX, trackY),
+                                    end = Offset(activeEnd, trackY),
+                                    strokeWidth = 2.2.dp.toPx(),
+                                    cap = StrokeCap.Round
+                                )
+                            }
+                        }
+                    }
+            ) {
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 64.dp)
+                        .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 10.dp),
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.SpaceBetween
+                ) {
+                    AnimatedContent(
+                        targetState = currentTrack,
+                        transitionSpec = {
+                            if (reducedMotion) {
+                                fadeIn(snap()) togetherWith fadeOut(snap())
+                            } else {
+                                fadeIn() togetherWith fadeOut()
+                            }
+                        },
+                        modifier = Modifier.weight(1f),
+                        label = "MiniPlayerTrackTransition"
+                    ) { activeTrack ->
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(44.dp)
+                                    .clip(CircleShape)
+                                    .background(Color(0xFF1F2635))
+                                    .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (!activeTrack.coverUrl.isNullOrBlank()) {
+                                    AsyncImage(
+                                        model = activeTrack.coverUrl,
+                                        contentDescription = "${activeTrack.title} artwork",
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.Rounded.MusicNote,
+                                        contentDescription = null,
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
 
-                Text(
-                    text = formatTime(duration),
-                    color = TextSecondary,
-                    fontSize = 10.sp
-                )
+                            Spacer(modifier = Modifier.width(12.dp))
+
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = activeTrack.title,
+                                    color = TextPrimary,
+                                    fontWeight = FontWeight.SemiBold,
+                                    fontSize = 14.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis,
+                                    modifier = if (isPlaying && !reducedMotion) {
+                                        Modifier.basicMarquee(iterations = Int.MAX_VALUE)
+                                    } else {
+                                        Modifier
+                                    }
+                                )
+                                Text(
+                                    text = activeTrack.artistStr,
+                                    color = TextSecondary,
+                                    fontSize = 12.sp,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                            }
+                        }
+                    }
+
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                    ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .bouncyPress(playInteraction, pressedScale = 0.88f)
+                                .clickable(
+                                    interactionSource = playInteraction,
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClickLabel = if (isPlaying) "Pause" else "Play",
+                                    onClick = { MusicPlayerManager.togglePlayPause() }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(38.dp)
+                                    .clip(CircleShape)
+                                    .background(accent.copy(alpha = 0.22f))
+                                    .border(0.8.dp, accent.copy(alpha = 0.45f), CircleShape),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                AnimatedContent(
+                                    targetState = isPlaying,
+                                    transitionSpec = {
+                                        if (reducedMotion) {
+                                            fadeIn(snap()) togetherWith fadeOut(snap())
+                                        } else {
+                                            (scaleIn(OpenTunesMotion.SnappyTapSpring, initialScale = 0.72f) + fadeIn()) togetherWith
+                                                (scaleOut(targetScale = 0.72f) + fadeOut())
+                                        }
+                                    },
+                                    label = "MiniPlayerPlayPauseIcon"
+                                ) { playing ->
+                                    Icon(
+                                        imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
+                                        contentDescription = if (playing) "Pause" else "Play",
+                                        tint = TextPrimary,
+                                        modifier = Modifier.size(22.dp)
+                                    )
+                                }
+                            }
+                        }
+
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .bouncyPress(nextInteraction, pressedScale = 0.88f)
+                                .clickable(
+                                    interactionSource = nextInteraction,
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClickLabel = "Next track",
+                                    onClick = { MusicPlayerManager.skipNext() }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SkipNext,
+                                contentDescription = "Next track",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(24.dp)
+                            )
+                        }
+                    }
+                }
             }
         }
     }
-}
-
-private fun formatTime(ms: Long): String {
-    val totalSec = ms / 1000
-    val min = totalSec / 60
-    val sec = totalSec % 60
-    return String.format("%02d:%02d", min, sec)
 }

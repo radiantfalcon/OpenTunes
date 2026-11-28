@@ -76,4 +76,16 @@ class PlaybackQueueReducerTest {
         assertEquals(-1, removedLast.newState.currentIndex)
         assertTrue(removedLast.newState.tracks.isEmpty())
     }
+
+    @Test
+    fun `removeTrack removes duplicate occurrences cleanly and updates currentIndex`() {
+        val initial = QueueState(
+            tracks = listOf(track("A"), track("B"), track("A"), track("C")),
+            currentIndex = 2
+        )
+        val removedDup = PlaybackQueueReducer.removeTrack(initial) { it.sourceId == "A" }
+        assertTrue(removedDup.currentTrackChanged)
+        assertEquals(listOf("B", "C"), removedDup.newState.tracks.map { it.sourceId })
+        assertEquals(1, removedDup.newState.currentIndex)
+    }
 }

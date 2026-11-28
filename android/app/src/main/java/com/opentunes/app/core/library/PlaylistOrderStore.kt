@@ -52,6 +52,17 @@ object PlaylistOrderStore {
     }
 
     @Synchronized
+    fun removeFromPlaylistOrder(playlistKey: String, oldPath: String) {
+        val current = orderMap[playlistKey] ?: return
+        val updated = current.filterNot { it == oldPath }
+        if (updated.size != current.size) {
+            orderMap[playlistKey] = updated
+            persistOrders()
+            _revision.value += 1
+        }
+    }
+
+    @Synchronized
     fun removeGlobally(track: TrackMetadata) {
         val key = PlaylistOrderLogic.trackIdentityKey(track)
         var changed = false
@@ -121,7 +132,7 @@ object PlaylistOrderStore {
             keys.forEach { arr.put(it) }
             root.put(playlist, arr)
         }
-        p.edit().putString(KEY_ORDERS, root.toString()).commit()
+        p.edit().putString(KEY_ORDERS, root.toString()).apply()
     }
 
     private fun persistExclusions() {
@@ -132,6 +143,6 @@ object PlaylistOrderStore {
             keys.forEach { arr.put(it) }
             root.put(playlist, arr)
         }
-        p.edit().putString(KEY_EXCLUDED, root.toString()).commit()
+        p.edit().putString(KEY_EXCLUDED, root.toString()).apply()
     }
 }

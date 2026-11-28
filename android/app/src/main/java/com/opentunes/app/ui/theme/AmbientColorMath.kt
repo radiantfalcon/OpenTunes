@@ -19,6 +19,9 @@ object AmbientColorMath {
         accentArgb = 0xFF8AB4F8.toInt()
     )
 
+    private const val ON_ACCENT_ARGB = 0xFF071324.toInt()
+    private const val DARK_SURFACE_ARGB = 0xFF141822.toInt()
+
     fun extractPaletteFromPixels(pixels: IntArray): AmbientPaletteArgb {
         if (pixels.isEmpty()) return FallbackPalette
 
@@ -54,9 +57,13 @@ object AmbientColorMath {
         }
         if (hueBuckets[bestBucket] == 0) return FallbackPalette
 
-        val primaryRaw = averageBucketRgb(hueRedSum[bestBucket], hueGreenSum[bestBucket], hueBlueSum[bestBucket], hueBuckets[bestBucket])
+        val primaryRaw = averageBucketRgb(
+            hueRedSum[bestBucket],
+            hueGreenSum[bestBucket],
+            hueBlueSum[bestBucket],
+            hueBuckets[bestBucket]
+        )
 
-        // Pick a second distinct bucket at least 3 buckets away in hue if populated
         var secondBucket = -1
         for (i in hueBuckets.indices) {
             if (hueBuckets[i] == 0) continue
@@ -67,13 +74,18 @@ object AmbientColorMath {
         }
 
         val secondaryRaw = if (secondBucket != -1) {
-            averageBucketRgb(hueRedSum[secondBucket], hueGreenSum[secondBucket], hueBlueSum[secondBucket], hueBuckets[secondBucket])
+            averageBucketRgb(
+                hueRedSum[secondBucket],
+                hueGreenSum[secondBucket],
+                hueBlueSum[secondBucket],
+                hueBuckets[secondBucket]
+            )
         } else {
             shiftLightness(primaryRaw, factor = 0.65f)
         }
 
-        val primaryBackdrop = clampForDarkBackdrop(primaryRaw, maxLightness = 0.22f, maxSaturation = 0.62f)
-        val secondaryBackdrop = clampForDarkBackdrop(secondaryRaw, maxLightness = 0.15f, maxSaturation = 0.52f)
+        val primaryBackdrop = clampForDarkBackdrop(primaryRaw, maxRelativeLuminance = 0.028, maxSaturation = 0.60f)
+        val secondaryBackdrop = clampForDarkBackdrop(secondaryRaw, maxRelativeLuminance = 0.020, maxSaturation = 0.52f)
         val accent = ensureAccentLuminance(primaryRaw)
 
         return AmbientPaletteArgb(
@@ -83,25 +95,57 @@ object AmbientColorMath {
         )
     }
 
+    /**
+     * Clamps backdrop color by actual WCAG relative luminance (<= 0.028) rather than HSL lightness alone,
+     * guaranteeing >= 4.5:1 contrast even for high-luminance yellow, green, and cyan hues.
+     */
     fun clampForDarkBackdrop(
         argb: Int,
-        maxLightness: Float = 0.22f,
-        maxSaturation: Float = 0.62f
+        maxRelativeLuminance: Double = 0.028,
+        maxSaturation: Float = 0.60f
     ): Int {
         val hsl = FloatArray(3)
         rgbToHsl(argb, hsl)
         hsl[1] = hsl[1].coerceIn(0.18f, maxSaturation)
-        hsl[2] = hsl[2].coerceIn(0.08f, maxLightness)
-        return hslToRgb(hsl)
+        hsl[2] = hsl[2].coerceIn(0.06f, 0.24f)
+
+        var candidate = hslToRgb(hsl)
+        var guard = 0
+        while (relativeLuminance(candidate) > maxRelativeLuminance && hsl[2] > 0.03f && guard < 28) {
+            hsl[2] = (hsl[2] - 0.012f).coerceAtLeast(0.03f)
+            candidate = hslToRgb(hsl)
+            guard++
+        }
+        return candidate
     }
 
+    /**
+     * Ensures extracted accent passes WCAG AA (>= 4.5:1) both as foreground text on dark glass
+     * and as a button fill behind OnAccent (#071324), including deep indigo/blue hues.
+     */
     fun ensureAccentLuminance(argb: Int): Int {
         val hsl = FloatArray(3)
         rgbToHsl(argb, hsl)
         if (hsl[1] < 0.20f) return FallbackPalette.accentArgb
-        hsl[1] = hsl[1].coerceIn(0.45f, 0.85f)
-        hsl[2] = hsl[2].coerceIn(0.68f, 0.82f)
-        return hslToRgb(hsl)
+        hsl[1] = hsl[1].coerceIn(0.42f, 0.85f)
+        hsl[2] = hsl[2].coerceIn(0.62f, 0.86f)
+
+        var candidate = hslToRgb(hsl)
+        var guard = 0
+        while (
+            (contrastRatio(candidate, ON_ACCENT_ARGB) < 5.5 || contrastRatio(candidate, DARK_SURFACE_ARGB) < 5.0) &&
+            hsl[2] < 0.90f &&
+            guard < 24
+        ) {
+            hsl[2] = (hsl[2] + 0.02f).coerceAtMost(0.90f)
+            candidate = hslToRgb(hsl)
+            guard++
+        }
+        return if (contrastRatio(candidate, ON_ACCENT_ARGB) >= 4.8 && contrastRatio(candidate, DARK_SURFACE_ARGB) >= 4.6) {
+            candidate
+        } else {
+            FallbackPalette.accentArgb
+        }
     }
 
     fun contrastRatio(fgArgb: Int, bgArgb: Int): Double {
@@ -112,7 +156,7 @@ object AmbientColorMath {
         return (lighter + 0.05) / (darker + 0.05)
     }
 
-    private fun relativeLuminance(argb: Int): Double {
+    fun relativeLuminance(argb: Int): Double {
         val r = linearize(((argb ushr 16) and 0xFF) / 255.0)
         val g = linearize(((argb ushr 8) and 0xFF) / 255.0)
         val b = linearize((argb and 0xFF) / 255.0)
@@ -133,7 +177,7 @@ object AmbientColorMath {
     private fun shiftLightness(argb: Int, factor: Float): Int {
         val hsl = FloatArray(3)
         rgbToHsl(argb, hsl)
-        hsl[2] = (hsl[2] * factor).coerceIn(0.06f, 0.20f)
+        hsl[2] = (hsl[2] * factor).coerceIn(0.05f, 0.18f)
         return hslToRgb(hsl)
     }
 

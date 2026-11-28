@@ -104,7 +104,6 @@ object PlaybackQueueReducer {
         val nextIndex = when {
             remaining.isEmpty() -> -1
             state.currentIndex !in state.tracks.indices -> -1
-            currentRemoved -> (state.currentIndex - removedBeforeCurrent).coerceIn(0, remaining.lastIndex)
             else -> (state.currentIndex - removedBeforeCurrent).coerceIn(0, remaining.lastIndex)
         }
 

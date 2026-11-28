@@ -77,4 +77,20 @@ class DownloadProgressAggregatorTest {
         assertEquals("Song B", summary.activeTrackTitle)
         assertEquals("0.0 MB/s", summary.formattedSpeed)
     }
+
+    @Test
+    fun `paused and failed tasks compute honest completion without freezing active count`() {
+        val tasks = listOf(
+            DownloadTaskSnapshot("1", "Failed Song", TrackStatus.FAILED, 10f, ""),
+            DownloadTaskSnapshot("2", "Paused Song", TrackStatus.PAUSED, 40f, ""),
+            DownloadTaskSnapshot("3", "Done Song", TrackStatus.COMPLETED, 100f, "")
+        )
+        val summary = DownloadProgressAggregator.summarize(tasks)
+        assertTrue(summary.isVisible)
+        assertFalse(summary.isActive)
+        assertEquals(1, summary.completedCount)
+        assertEquals(3, summary.totalCount)
+        assertEquals("Paused Song", summary.activeTrackTitle)
+        assertEquals("0.0 MB/s", summary.formattedSpeed)
+    }
 }

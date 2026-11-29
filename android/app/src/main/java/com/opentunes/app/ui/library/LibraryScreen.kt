@@ -41,6 +41,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.MusicNote
@@ -62,7 +63,6 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
@@ -86,11 +86,10 @@ import com.opentunes.app.ui.components.FeedbackTone
 import com.opentunes.app.ui.components.LiquidFeedbackManager
 import com.opentunes.app.ui.components.TrackActionSheet
 import com.opentunes.app.ui.components.UnifiedSongRow
+import com.opentunes.app.ui.theme.DarkPanelSurface
 import com.opentunes.app.ui.theme.Glassmorphism
-import com.opentunes.app.ui.theme.LiquidGlassSurface
 import com.opentunes.app.ui.theme.LocalOpenTunesAccent
 import com.opentunes.app.ui.theme.LocalReducedMotion
-import com.opentunes.app.ui.theme.OnAccent
 import com.opentunes.app.ui.theme.TextPrimary
 import com.opentunes.app.ui.theme.TextSecondary
 import com.opentunes.app.ui.theme.bouncyPress
@@ -105,10 +104,11 @@ private sealed class ActiveGallerySelection {
 @Composable
 fun LibraryScreen(
     modifier: Modifier = Modifier,
-    bottomOverlayPadding: Dp = 96.dp
+    bottomOverlayPadding: Dp = 96.dp,
+    requestedPlaylistName: String? = null,
+    onPlaylistRequestConsumed: () -> Unit = {}
 ) {
     val context = LocalContext.current
-    val view = LocalView.current
     val options by AppConfig.options.collectAsState()
     val downloadedTracks by LibraryRepository.tracks.collectAsState()
     val isScanning by LibraryRepository.isScanning.collectAsState()
@@ -159,6 +159,18 @@ fun LibraryScreen(
         groups.mapValues { (name, rawList) ->
             PlaylistOrderStore.applyOrder(name, rawList)
         }.filterValues { it.isNotEmpty() }
+    }
+
+    LaunchedEffect(requestedPlaylistName, playlistGroups, isScanning) {
+        val target = requestedPlaylistName?.trim()?.takeIf { it.isNotEmpty() } ?: return@LaunchedEffect
+        val matchedKey = playlistGroups.keys.firstOrNull { it.equals(target, ignoreCase = true) }
+        if (matchedKey != null) {
+            isEditMode = false
+            activeGallery = ActiveGallerySelection.Playlist(matchedKey)
+            onPlaylistRequestConsumed()
+        } else if (!isScanning) {
+            onPlaylistRequestConsumed()
+        }
     }
 
     AnimatedContent(
@@ -233,8 +245,7 @@ fun LibraryScreen(
                                     Box(
                                         modifier = Modifier
                                             .size(36.dp)
-                                            .clip(CircleShape)
-                                            .background(if (isShuffle) accent.copy(alpha = 0.22f) else Color.Transparent),
+                                            .clip(CircleShape),
                                         contentAlignment = Alignment.Center
                                     ) {
                                         Icon(
@@ -279,7 +290,7 @@ fun LibraryScreen(
 
                 if (downloadedTracks.isEmpty()) {
                     item {
-                        LiquidGlassSurface(
+                        DarkPanelSurface(
                             modifier = Modifier
                                 .fillMaxWidth()
                                 .padding(top = 24.dp),
@@ -409,7 +420,7 @@ fun LibraryScreen(
                                 .defaultMinSize(minWidth = 170.dp)
                         ) {
                             val backInteraction = remember { MutableInteractionSource() }
-                            LiquidGlassSurface(
+                            DarkPanelSurface(
                                 modifier = Modifier
                                     .size(48.dp)
                                     .bouncyPress(backInteraction)
@@ -424,7 +435,7 @@ fun LibraryScreen(
                                         }
                                     ),
                                 shape = CircleShape,
-                                shadowElevation = 6.dp
+                                elevated = true
                             ) {
                                 Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                                     Icon(
@@ -457,128 +468,56 @@ fun LibraryScreen(
                         }
 
                         if (isPlaylistContext && liveTracks.isNotEmpty()) {
-                            if (!isEditMode) {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
-                                ) {
-                                    val editInteraction = remember { MutableInteractionSource() }
-                                    LiquidGlassSurface(
-                                        modifier = Modifier
-                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                            .bouncyPress(editInteraction)
-                                            .clickable(
-                                                interactionSource = editInteraction,
-                                                indication = null,
-                                                role = Role.Button,
-                                                onClick = {
-                                                    editableTracks = liveTracks
-                                                    isEditMode = true
-                                                }
-                                            ),
-                                        shape = CircleShape,
-                                        shadowElevation = 6.dp
-                                    ) {
-                                        Row(
-                                            modifier = Modifier
-                                                .defaultMinSize(minHeight = 48.dp)
-                                                .padding(horizontal = 16.dp, vertical = 10.dp),
-                                            verticalAlignment = Alignment.CenterVertically
-                                        ) {
-                                            Icon(
-                                                imageVector = Icons.Rounded.Edit,
-                                                contentDescription = null,
-                                                tint = accent,
-                                                modifier = Modifier.size(16.dp)
-                                            )
-                                            Spacer(modifier = Modifier.width(6.dp))
-                                            Text(
-                                                text = "Edit",
-                                                color = TextPrimary,
-                                                fontSize = 13.sp,
-                                                fontWeight = FontWeight.SemiBold
-                                            )
-                                        }
-                                    }
-
-                                    IconButton(
-                                        onClick = { MusicPlayerManager.toggleShuffle(context, liveTracks) },
-                                        modifier = Modifier
-                                            .size(48.dp)
-                                            .clip(CircleShape)
-                                            .background(if (isShuffle) accent.copy(alpha = 0.22f) else Color.Transparent)
-                                            .semantics {
-                                                selected = isShuffle
-                                                stateDescription = if (isShuffle) "On" else "Off"
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                horizontalArrangement = Arrangement.spacedBy(2.dp)
+                            ) {
+                                IconButton(
+                                    onClick = {
+                                        if (!isEditMode) {
+                                            editableTracks = liveTracks
+                                            isEditMode = true
+                                        } else {
+                                            if (playlistKey != null) {
+                                                PlaylistOrderStore.saveOrder(playlistKey, editableTracks)
+                                                MusicPlayerManager.syncPlaylistOrder(playlistKey, editableTracks)
                                             }
-                                    ) {
-                                        Icon(
-                                            imageVector = Icons.Rounded.Shuffle,
-                                            contentDescription = "Shuffle playlist",
-                                            tint = if (isShuffle) accent else TextSecondary,
-                                            modifier = Modifier.size(21.dp)
-                                        )
-                                    }
-                                }
-                            } else {
-                                Row(
-                                    verticalAlignment = Alignment.CenterVertically,
-                                    horizontalArrangement = Arrangement.spacedBy(8.dp)
+                                            isEditMode = false
+                                            LiquidFeedbackManager.show("Playlist order saved", FeedbackTone.SUCCESS)
+                                        }
+                                    },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .semantics {
+                                            selected = isEditMode
+                                            stateDescription = if (isEditMode) "Editing" else "View"
+                                        }
                                 ) {
-                                    val cancelInteraction = remember { MutableInteractionSource() }
-                                    Box(
-                                        modifier = Modifier
-                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                            .clip(CircleShape)
-                                            .background(Color.White.copy(alpha = 0.10f))
-                                            .bouncyPress(cancelInteraction)
-                                            .clickable(
-                                                interactionSource = cancelInteraction,
-                                                indication = null,
-                                                role = Role.Button,
-                                                onClick = { isEditMode = false }
-                                            )
-                                            .padding(horizontal = 16.dp, vertical = 10.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = "Cancel",
-                                            color = TextPrimary,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.SemiBold
-                                        )
-                                    }
+                                    Icon(
+                                        imageVector = if (isEditMode) Icons.Rounded.Check else Icons.Rounded.Edit,
+                                        contentDescription = if (isEditMode) "Save playlist order" else "Reorder playlist tracks",
+                                        tint = if (isEditMode) accent else TextSecondary,
+                                        modifier = Modifier.size(21.dp)
+                                    )
+                                }
 
-                                    val doneInteraction = remember { MutableInteractionSource() }
-                                    Box(
-                                        modifier = Modifier
-                                            .defaultMinSize(minWidth = 48.dp, minHeight = 48.dp)
-                                            .clip(CircleShape)
-                                            .background(accent)
-                                            .bouncyPress(doneInteraction)
-                                            .clickable(
-                                                interactionSource = doneInteraction,
-                                                indication = null,
-                                                role = Role.Button,
-                                                onClick = {
-                                                    if (playlistKey != null) {
-                                                        PlaylistOrderStore.saveOrder(playlistKey, editableTracks)
-                                                        MusicPlayerManager.syncPlaylistOrder(playlistKey, editableTracks)
-                                                    }
-                                                    isEditMode = false
-                                                    LiquidFeedbackManager.show("Playlist order saved", FeedbackTone.SUCCESS)
-                                                }
-                                            )
-                                            .padding(horizontal = 18.dp, vertical = 10.dp),
-                                        contentAlignment = Alignment.Center
-                                    ) {
-                                        Text(
-                                            text = "Done",
-                                            color = OnAccent,
-                                            fontSize = 13.sp,
-                                            fontWeight = FontWeight.Bold
-                                        )
-                                    }
+                                IconButton(
+                                    onClick = { MusicPlayerManager.toggleShuffle(context, liveTracks) },
+                                    modifier = Modifier
+                                        .size(48.dp)
+                                        .clip(CircleShape)
+                                        .semantics {
+                                            selected = isShuffle
+                                            stateDescription = if (isShuffle) "On" else "Off"
+                                        }
+                                ) {
+                                    Icon(
+                                        imageVector = Icons.Rounded.Shuffle,
+                                        contentDescription = "Shuffle playlist",
+                                        tint = if (isShuffle) accent else TextSecondary,
+                                        modifier = Modifier.size(21.dp)
+                                    )
                                 }
                             }
                         } else {
@@ -587,7 +526,6 @@ fun LibraryScreen(
                                 modifier = Modifier
                                     .size(48.dp)
                                     .clip(CircleShape)
-                                    .background(if (isShuffle) accent.copy(alpha = 0.22f) else Color.Transparent)
                                     .semantics {
                                         selected = isShuffle
                                         stateDescription = if (isShuffle) "On" else "Off"
@@ -606,7 +544,7 @@ fun LibraryScreen(
 
                 if (displayedTracks.isEmpty()) {
                     item {
-                        LiquidGlassSurface(
+                        DarkPanelSurface(
                             modifier = Modifier.fillMaxWidth(),
                             shape = RoundedCornerShape(22.dp)
                         ) {
@@ -650,20 +588,6 @@ fun LibraryScreen(
                                 dragState = dragState,
                                 enabled = isEditMode
                             ),
-                            onMoveUp = if (isEditMode && index > 0) {
-                                {
-                                    val newIndex = index - 1
-                                    editableTracks = PlaylistOrderLogic.moveTrack(editableTracks, index, newIndex)
-                                    view.announceForAccessibility("Moved to position ${newIndex + 1} of ${editableTracks.size}")
-                                }
-                            } else null,
-                            onMoveDown = if (isEditMode && index < displayedTracks.lastIndex) {
-                                {
-                                    val newIndex = index + 1
-                                    editableTracks = PlaylistOrderLogic.moveTrack(editableTracks, index, newIndex)
-                                    view.announceForAccessibility("Moved to position ${newIndex + 1} of ${editableTracks.size}")
-                                }
-                            } else null,
                             onClick = {
                                 MusicPlayerManager.playTrack(
                                     context = context,
@@ -705,7 +629,7 @@ fun PlaylistCard(
     val firstCover = tracks.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl
     val interactionSource = remember { MutableInteractionSource() }
 
-    LiquidGlassSurface(
+    DarkPanelSurface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 5.dp)
@@ -717,7 +641,7 @@ fun PlaylistCard(
                 onClick = onClick
             ),
         shape = RoundedCornerShape(18.dp),
-        shadowElevation = 6.dp
+        elevated = true
     ) {
         Row(
             modifier = Modifier
@@ -787,7 +711,7 @@ fun AllSongsCollageCard(
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
-    LiquidGlassSurface(
+    DarkPanelSurface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 5.dp)
@@ -800,8 +724,8 @@ fun AllSongsCollageCard(
             ),
         shape = RoundedCornerShape(18.dp),
         tint = accent,
-        borderBrush = Glassmorphism.glowBorder(accent, 0.55f),
-        shadowElevation = 8.dp
+        elevated = true,
+        borderBrush = Glassmorphism.glowBorder(accent, 0.55f)
     ) {
         Row(
             modifier = Modifier

@@ -93,4 +93,48 @@ class DownloadProgressAggregatorTest {
         assertEquals("Paused Song", summary.activeTrackTitle)
         assertEquals("0.0 MB/s", summary.formattedSpeed)
     }
+
+    @Test
+    fun `sticky active track stays pinned until it finishes and avoids zero MB false drops`() {
+        val tasks = listOf(
+            DownloadTaskSnapshot("1", "Earlier Song", TrackStatus.DOWNLOADING, 65f, "2.5 MB/s"),
+            DownloadTaskSnapshot("2", "Second Worker", TrackStatus.DOWNLOADING, 5f, "")
+        )
+        val pinned = DownloadProgressAggregator.summarize(
+            tasks = tasks,
+            preferredActiveTaskId = "1",
+            previousSmoothedSpeedMb = 2.0
+        )
+        assertEquals("1", pinned.activeTaskId)
+        assertEquals("Earlier Song", pinned.activeTrackTitle)
+        assertTrue(pinned.speedMbPerSec > 1.5)
+
+        // When active worker briefly transitions to CONVERTING while second starts matching at 0.0 MB/s
+        val convertingStep = listOf(
+            DownloadTaskSnapshot("1", "Earlier Song", TrackStatus.CONVERTING, 100f, ""),
+            DownloadTaskSnapshot("2", "Second Worker", TrackStatus.MATCHING, 0f, "")
+        )
+        val kept = DownloadProgressAggregator.summarize(
+            tasks = convertingStep,
+            preferredActiveTaskId = "1",
+            previousSmoothedSpeedMb = pinned.speedMbPerSec
+        )
+        assertEquals("1", kept.activeTaskId)
+        assertEquals("Earlier Song", kept.activeTrackTitle)
+        // Retains smooth decayed non-zero speed while transferring pipeline finishes instead of snapping abruptly to 0.0
+        assertTrue(kept.speedMbPerSec > 0.0)
+        assertEquals("Currently Downloading", kept.headerLabel)
+    }
+
+    @Test
+    fun `finished batch reports Finished Downloading header and 100 percent progress`() {
+        val tasks = listOf(
+            DownloadTaskSnapshot("1", "Track 1", TrackStatus.COMPLETED, 100f, ""),
+            DownloadTaskSnapshot("2", "Track 2", TrackStatus.FAILED, 20f, "")
+        )
+        val finished = DownloadProgressAggregator.summarize(tasks)
+        assertTrue(finished.isFinished)
+        assertEquals("Finished Downloading", finished.headerLabel)
+        assertEquals(1.0f, finished.overallProgress, 0.001f)
+    }
 }

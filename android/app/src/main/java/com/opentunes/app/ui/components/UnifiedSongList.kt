@@ -1,7 +1,6 @@
 package com.opentunes.app.ui.components
 
 import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -28,8 +27,6 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.DragHandle
-import androidx.compose.material.icons.rounded.KeyboardArrowDown
-import androidx.compose.material.icons.rounded.KeyboardArrowUp
 import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material3.Icon
@@ -109,15 +106,11 @@ fun UnifiedSongRow(
     val menuInteraction = remember { MutableInteractionSource() }
 
     val rowShape = if (isDragging) RoundedCornerShape(18.dp) else unifiedRowShape(index, totalCount)
-    val rowBg by animateColorAsState(
-        targetValue = when {
-            isDragging -> Color(0xE61C2434)
-            isCurrentPlaying -> accent.copy(alpha = 0.14f)
-            else -> Color(0x0DFFFFFF)
-        },
-        animationSpec = OpenTunesMotion.specOrSnap(reducedMotion, OpenTunesMotion.AmbientColorSpring),
-        label = "UnifiedRowBg"
-    )
+    val rowBg = when {
+        isDragging -> Color(0xE61C2434)
+        isCurrentPlaying -> accent.copy(alpha = 0.14f)
+        else -> Color(0x0DFFFFFF)
+    }
     val durationLabel = remember(track.durationSeconds) { formatTrackDuration(track.durationSeconds) }
 
     val accessibilityActions = remember(isEditMode, onMoveUp, onMoveDown) {
@@ -275,72 +268,18 @@ fun UnifiedSongRow(
                 label = "TrailingRowControl"
             ) { editing ->
                 if (editing) {
-                    Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(4.dp)
+                    Box(
+                        modifier = dragHandleModifier
+                            .size(48.dp)
+                            .clip(CircleShape),
+                        contentAlignment = Alignment.Center
                     ) {
-                        val upInteraction = remember { MutableInteractionSource() }
-                        val downInteraction = remember { MutableInteractionSource() }
-
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .bouncyPress(upInteraction, enabled = onMoveUp != null, pressedScale = 0.88f)
-                                .clickable(
-                                    interactionSource = upInteraction,
-                                    indication = null,
-                                    enabled = onMoveUp != null,
-                                    role = Role.Button,
-                                    onClickLabel = "Move ${track.title} up",
-                                    onClick = { onMoveUp?.invoke() }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowUp,
-                                contentDescription = "Move ${track.title} up",
-                                tint = if (onMoveUp != null) TextPrimary else TextSecondary.copy(alpha = 0.36f),
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .bouncyPress(downInteraction, enabled = onMoveDown != null, pressedScale = 0.88f)
-                                .clickable(
-                                    interactionSource = downInteraction,
-                                    indication = null,
-                                    enabled = onMoveDown != null,
-                                    role = Role.Button,
-                                    onClickLabel = "Move ${track.title} down",
-                                    onClick = { onMoveDown?.invoke() }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.KeyboardArrowDown,
-                                contentDescription = "Move ${track.title} down",
-                                tint = if (onMoveDown != null) TextPrimary else TextSecondary.copy(alpha = 0.36f),
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
-
-                        Box(
-                            modifier = dragHandleModifier
-                                .size(48.dp)
-                                .clip(CircleShape),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.DragHandle,
-                                contentDescription = "Reorder ${track.title}",
-                                tint = TextSecondary,
-                                modifier = Modifier.size(22.dp)
-                            )
-                        }
+                        Icon(
+                            imageVector = Icons.Rounded.DragHandle,
+                            contentDescription = "Reorder ${track.title}",
+                            tint = TextSecondary,
+                            modifier = Modifier.size(22.dp)
+                        )
                     }
                 } else {
                     Box(

@@ -1,9 +1,9 @@
 package com.opentunes.app.ui.navigation
 
 import androidx.compose.animation.animateColorAsState
-import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -19,7 +19,6 @@ import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
@@ -34,6 +33,7 @@ import androidx.compose.material.icons.rounded.Settings
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.State
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Alignment
@@ -68,9 +68,10 @@ enum class AppTab(val label: String, val icon: ImageVector) {
 fun BottomNavBar(
     currentTab: AppTab,
     onTabSelected: (AppTab) -> Unit,
+    accentState: State<Color>? = null,
     modifier: Modifier = Modifier
 ) {
-    val accent = LocalOpenTunesAccent.current
+    val accent = accentState?.value ?: LocalOpenTunesAccent.current
     val reducedMotion = LocalReducedMotion.current
     val fontScale = LocalDensity.current.fontScale
     val capsuleHeight = if (fontScale > 1.25f) 64.dp + ((fontScale - 1.25f) * 18f).dp else 64.dp
@@ -90,7 +91,7 @@ fun BottomNavBar(
             shape = CircleShape,
             tint = accent,
             elevated = false,
-            shadowElevation = 16.dp
+            shadowElevation = 18.dp
         ) {
             BoxWithConstraints(
                 modifier = Modifier
@@ -99,30 +100,32 @@ fun BottomNavBar(
             ) {
                 val tabs = AppTab.entries
                 val tabWidth = maxWidth / tabs.size
-                val indicatorOffset by animateDpAsState(
-                    targetValue = tabWidth * currentTab.ordinal,
-                    animationSpec = if (reducedMotion) snap() else OpenTunesMotion.PillMorphDpSpring,
-                    label = "BottomNavPillOffset"
+                val animatedTabIndex by animateFloatAsState(
+                    targetValue = currentTab.ordinal.toFloat(),
+                    animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 400f),
+                    label = "BottomNavPillPosition"
                 )
 
-                // Sliding Liquid Glass active tab pill
+                // GPU-composited sliding Liquid Glass active tab pill
                 Box(
                     modifier = Modifier
-                        .offset(x = indicatorOffset)
                         .width(tabWidth)
                         .fillMaxHeight()
+                        .graphicsLayer {
+                            translationX = size.width * animatedTabIndex
+                        }
                         .clip(CircleShape)
                         .background(
                             Brush.verticalGradient(
                                 listOf(
-                                    accent.copy(alpha = 0.28f),
+                                    accent.copy(alpha = 0.30f),
                                     accent.copy(alpha = 0.14f)
                                 )
                             )
                         )
                         .border(
                             width = 0.9.dp,
-                            brush = Glassmorphism.glowBorder(accent, alpha = 0.62f),
+                            brush = Glassmorphism.glowBorder(accent, alpha = 0.65f),
                             shape = CircleShape
                         )
                 )

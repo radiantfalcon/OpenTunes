@@ -36,7 +36,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.opentunes.app.ui.theme.AccentBlue
 import com.opentunes.app.ui.theme.CrimsonAlert
-import com.opentunes.app.ui.theme.LiquidGlassSurface
+import com.opentunes.app.ui.theme.DarkPanelSurface
 import com.opentunes.app.ui.theme.LocalOpenTunesAccent
 import com.opentunes.app.ui.theme.LocalReducedMotion
 import com.opentunes.app.ui.theme.OpenTunesMotion
@@ -121,7 +121,7 @@ fun LiquidFeedbackPill(modifier: Modifier = Modifier) {
             FeedbackTone.INFO -> Icons.Rounded.Info
         }
 
-        LiquidGlassSurface(
+        DarkPanelSurface(
             modifier = Modifier.semantics {
                 liveRegion = if (activeMsg.tone == FeedbackTone.DESTRUCTIVE) {
                     LiveRegionMode.Assertive
@@ -131,8 +131,7 @@ fun LiquidFeedbackPill(modifier: Modifier = Modifier) {
             },
             shape = CircleShape,
             tint = iconColor,
-            elevated = true,
-            shadowElevation = 14.dp
+            elevated = true
         ) {
             Row(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 10.dp),

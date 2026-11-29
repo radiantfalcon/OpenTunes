@@ -50,9 +50,9 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import com.opentunes.app.core.config.AppConfig
+import com.opentunes.app.ui.theme.DarkPanelSurface
 import com.opentunes.app.ui.theme.Glassmorphism
 import com.opentunes.app.ui.theme.HairlineDivider
-import com.opentunes.app.ui.theme.LiquidGlassSurface
 import com.opentunes.app.ui.theme.LocalOpenTunesAccent
 import com.opentunes.app.ui.theme.LocalReducedMotion
 import com.opentunes.app.ui.theme.OnAccent
@@ -195,10 +195,9 @@ fun SettingsScreen(
         item {
             SectionTitle("Output directory")
 
-            LiquidGlassSurface(
+            DarkPanelSurface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(18.dp),
-                shadowElevation = 6.dp
+                shape = RoundedCornerShape(18.dp)
             ) {
                 Text(
                     text = options.outputDir,
@@ -215,10 +214,9 @@ fun SettingsScreen(
         item {
             SectionTitle("Download options")
 
-            LiquidGlassSurface(
+            DarkPanelSurface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                shadowElevation = 8.dp
+                shape = RoundedCornerShape(22.dp)
             ) {
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                     SettingSwitchRow(
@@ -262,10 +260,9 @@ fun SettingsScreen(
         item {
             SectionTitle("Appearance")
 
-            LiquidGlassSurface(
+            DarkPanelSurface(
                 modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                shadowElevation = 8.dp
+                shape = RoundedCornerShape(22.dp)
             ) {
                 Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
                     SettingSwitchRow(

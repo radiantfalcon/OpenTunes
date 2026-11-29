@@ -65,7 +65,7 @@ data class DownloadOptions(
     var outputDir: String = "/storage/emulated/0/Music/OpenTunes",
     var sequentialNaming: Boolean = true,
     var fetchLyrics: Boolean = true,
-    var saveLrc: Boolean = false,
+    var saveLrc: Boolean = true,
     var embedCover: Boolean = true,
     var overwrite: Boolean = false,
     var concurrentDownloads: Int = 3,

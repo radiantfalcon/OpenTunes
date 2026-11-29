@@ -8,16 +8,22 @@ data class DownloadTaskSnapshot(
     val title: String,
     val status: TrackStatus,
     val progressPercent: Float,
-    val speedStr: String
+    val speedStr: String,
+    val playlistTitle: String = ""
 )
 
 data class DownloadBatchSummary(
     val completedCount: Int,
     val totalCount: Int,
     val overallProgress: Float,
+    val activeTaskId: String,
     val activeTrackTitle: String,
+    val speedMbPerSec: Double,
     val formattedSpeed: String,
+    val headerLabel: String,
     val isActive: Boolean,
+    val isPaused: Boolean,
+    val isFinished: Boolean,
     val isVisible: Boolean
 )
 
@@ -32,16 +38,25 @@ object DownloadProgressAggregator {
 
     private val PENDING_OR_ACTIVE = ACTIVE_STATUSES + TrackStatus.PAUSED
 
-    fun summarize(tasks: List<DownloadTaskSnapshot>): DownloadBatchSummary {
+    fun summarize(
+        tasks: List<DownloadTaskSnapshot>,
+        preferredActiveTaskId: String? = null,
+        previousSmoothedSpeedMb: Double = 0.0
+    ): DownloadBatchSummary {
         val visibleTasks = tasks.filter { it.status != TrackStatus.CANCELLED }
         if (visibleTasks.isEmpty()) {
             return DownloadBatchSummary(
                 completedCount = 0,
                 totalCount = 0,
                 overallProgress = 0f,
+                activeTaskId = "",
                 activeTrackTitle = "",
+                speedMbPerSec = 0.0,
                 formattedSpeed = "0.0 MB/s",
+                headerLabel = "",
                 isActive = false,
+                isPaused = false,
+                isFinished = false,
                 isVisible = false
             )
         }
@@ -51,9 +66,11 @@ object DownloadProgressAggregator {
         }
         val totalCount = visibleTasks.size
         val isActive = visibleTasks.any { it.status in ACTIVE_STATUSES }
+        val isPaused = !isActive && visibleTasks.any { it.status == TrackStatus.PAUSED }
+        val isFinished = !isActive && !isPaused
 
         var progressSum = 0f
-        var speedSumMb = 0.0
+        var rawSpeedSumMb = 0.0
 
         for (task in visibleTasks) {
             progressSum += when (task.status) {
@@ -65,28 +82,63 @@ object DownloadProgressAggregator {
                 TrackStatus.FAILED, TrackStatus.CANCELLED -> 0f
             }
             if (task.status == TrackStatus.DOWNLOADING) {
-                speedSumMb += parseSpeedMbPerSec(task.speedStr)
+                rawSpeedSumMb += parseSpeedMbPerSec(task.speedStr)
             }
         }
 
-        val overallProgress = (progressSum / totalCount.toFloat()).coerceIn(0f, 1f)
+        val overallProgress = if (isFinished) {
+            1.0f
+        } else {
+            (progressSum / totalCount.toFloat()).coerceIn(0f, 1f)
+        }
 
-        val activeTask = visibleTasks.firstOrNull { it.status == TrackStatus.DOWNLOADING }
+        val smoothedSpeedMb = when {
+            !isActive -> 0.0
+            rawSpeedSumMb > 0.01 -> {
+                if (previousSmoothedSpeedMb > 0.01) {
+                    (previousSmoothedSpeedMb * 0.35) + (rawSpeedSumMb * 0.65)
+                } else {
+                    rawSpeedSumMb
+                }
+            }
+            previousSmoothedSpeedMb > 0.05 -> (previousSmoothedSpeedMb * 0.72)
+            else -> 0.0
+        }
+
+        // Keep sticky pin on the currently displayed active task until it completes/pauses/fails
+        val pinnedActive = preferredActiveTaskId?.let { id ->
+            visibleTasks.firstOrNull { it.id == id && it.status in ACTIVE_STATUSES }
+        }
+
+        val activeTask = pinnedActive
+            ?: visibleTasks
+                .filter { it.status == TrackStatus.DOWNLOADING }
+                .maxByOrNull { it.progressPercent }
             ?: visibleTasks.firstOrNull { it.status == TrackStatus.CONVERTING || it.status == TrackStatus.TAGGING }
             ?: visibleTasks.firstOrNull { it.status == TrackStatus.MATCHING }
             ?: visibleTasks.firstOrNull { it.status in PENDING_OR_ACTIVE }
             ?: visibleTasks.lastOrNull { it.status == TrackStatus.COMPLETED || it.status == TrackStatus.SKIPPED }
             ?: visibleTasks.last()
 
-        val formattedSpeed = String.format(Locale.US, "%.1f MB/s", speedSumMb.coerceAtLeast(0.0))
+        val formattedSpeed = String.format(Locale.US, "%.1f MB/s", smoothedSpeedMb.coerceAtLeast(0.0))
+        val headerLabel = when {
+            isActive -> "Currently Downloading"
+            isPaused -> "Downloads Paused"
+            else -> "Finished Downloading"
+        }
 
         return DownloadBatchSummary(
             completedCount = completedCount,
             totalCount = totalCount,
             overallProgress = overallProgress,
+            activeTaskId = activeTask.id,
             activeTrackTitle = activeTask.title,
+            speedMbPerSec = smoothedSpeedMb,
             formattedSpeed = formattedSpeed,
+            headerLabel = headerLabel,
             isActive = isActive,
+            isPaused = isPaused,
+            isFinished = isFinished,
             isVisible = true
         )
     }

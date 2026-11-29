@@ -10,6 +10,7 @@ import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.source.ShuffleOrder
 import com.opentunes.app.core.library.RecentlyPlayedManager
 import com.opentunes.app.core.models.TrackMetadata
 import com.opentunes.app.core.youtube.YouTubeMusicExtractor
@@ -29,6 +30,55 @@ import java.io.File
 
 enum class RepeatMode {
     OFF, ALL, ONE
+}
+
+@UnstableApi
+private class DeterministicShuffleOrder(private val order: IntArray) : ShuffleOrder {
+    private val indexInOrder = IntArray(order.size) { 0 }.also { map ->
+        for (i in order.indices) {
+            val idx = order[i]
+            if (idx in map.indices) map[idx] = i
+        }
+    }
+
+    override fun getLength(): Int = order.size
+
+    override fun getNextIndex(index: Int): Int {
+        if (order.isEmpty() || index !in indexInOrder.indices) return -1
+        val pos = indexInOrder[index] + 1
+        return if (pos < order.size) order[pos] else -1
+    }
+
+    override fun getPreviousIndex(index: Int): Int {
+        if (order.isEmpty() || index !in indexInOrder.indices) return -1
+        val pos = indexInOrder[index] - 1
+        return if (pos >= 0) order[pos] else -1
+    }
+
+    override fun getLastIndex(): Int = if (order.isEmpty()) -1 else order.last()
+    override fun getFirstIndex(): Int = if (order.isEmpty()) -1 else order.first()
+
+    override fun cloneAndInsert(insertionIndex: Int, insertionCount: Int): ShuffleOrder {
+        val next = IntArray(order.size + insertionCount)
+        var k = 0
+        for (v in order) {
+            next[k++] = if (v >= insertionIndex) v + insertionCount else v
+        }
+        for (i in 0 until insertionCount) {
+            next[k++] = insertionIndex + i
+        }
+        return DeterministicShuffleOrder(next)
+    }
+
+    override fun cloneAndRemove(indexFrom: Int, indexToExclusive: Int): ShuffleOrder {
+        val count = indexToExclusive - indexFrom
+        val filtered = order.filter { it < indexFrom || it >= indexToExclusive }
+            .map { if (it >= indexToExclusive) it - count else it }
+            .toIntArray()
+        return DeterministicShuffleOrder(filtered)
+    }
+
+    override fun cloneAndClear(): ShuffleOrder = DeterministicShuffleOrder(IntArray(0))
 }
 
 object MusicPlayerManager {
@@ -66,6 +116,8 @@ object MusicPlayerManager {
     private val _activePlaylistKey = MutableStateFlow<String?>(null)
     val activePlaylistKey = _activePlaylistKey.asStateFlow()
 
+    private var shuffleSession: ShuffleSession? = null
+    private var suppressAutoTransitionSync = false
     private var pendingPlaylist: List<TrackMetadata>? = null
     private var pendingIndex = -1
 
@@ -73,6 +125,7 @@ object MusicPlayerManager {
         _isFullScreenPlayerVisible.value = visible
     }
 
+    @OptIn(UnstableApi::class)
     fun attachPlayer(exoPlayer: ExoPlayer) {
         player = exoPlayer
         exoPlayer.shuffleModeEnabled = _isShuffle.value
@@ -111,7 +164,13 @@ object MusicPlayerManager {
                     _currentTrack.value = t
                     _duration.value = exoPlayer.duration.coerceAtLeast(0L)
                     _currentPosition.value = 0L
-                    RecentlyPlayedManager.recordPlayed(t)
+
+                    if (_isShuffle.value && !suppressAutoTransitionSync) {
+                        shuffleSession = shuffleSession?.onSelectQueueIndexManually(currentIdx)
+                            ?: ShuffleSession.create(currentList.size, currentIdx)
+                    }
+                    suppressAutoTransitionSync = false
+                    RecentlyPlayedManager.recordPlayed(t, playlistName = _activePlaylistKey.value)
                 }
             }
 
@@ -161,6 +220,15 @@ object MusicPlayerManager {
             .build()
     }
 
+    @OptIn(UnstableApi::class)
+    private fun applyShuffleOrderToPlayer(exo: ExoPlayer) {
+        val session = shuffleSession
+        if (_isShuffle.value && session != null && session.shuffledOrder.size == exo.mediaItemCount) {
+            exo.setShuffleOrder(DeterministicShuffleOrder(session.shuffledOrder.toIntArray()))
+        }
+    }
+
+    @OptIn(UnstableApi::class)
     private fun applyPlaylistToPlayer(exo: ExoPlayer, pl: List<TrackMetadata>, idx: Int) {
         val mediaItems = pl.map { toMediaItem(it) }
         try {
@@ -169,6 +237,7 @@ object MusicPlayerManager {
             exo.shuffleModeEnabled = _isShuffle.value
             exo.repeatMode = toExoRepeatMode(_repeatMode.value)
             exo.setMediaItems(mediaItems, idx, 0L)
+            applyShuffleOrderToPlayer(exo)
             exo.prepare()
             exo.play()
         } catch (e: Exception) {
@@ -207,6 +276,12 @@ object MusicPlayerManager {
         _activePlaylistKey.value = playlistKey
         _currentTrack.value = nextList[index]
 
+        shuffleSession = if (_isShuffle.value) {
+            ShuffleSession.create(nextList.size, index)
+        } else {
+            null
+        }
+
         startPlaybackService(context)
 
         val p = player
@@ -215,7 +290,7 @@ object MusicPlayerManager {
         } else {
             pendingPlaylist = nextList
             pendingIndex = index
-            RecentlyPlayedManager.recordPlayed(nextList[index])
+            RecentlyPlayedManager.recordPlayed(nextList[index], playlistName = playlistKey)
         }
     }
 
@@ -272,9 +347,14 @@ object MusicPlayerManager {
             }
             _queue.value = result.newState.tracks
             _currentQueueIndex.value = result.newState.currentIndex
+            shuffleSession = shuffleSession?.onInsertPlayNext(
+                insertedQueueIndex = result.insertedAtIndex,
+                newQueueSize = result.newState.tracks.size
+            )
             player?.let { p ->
                 val safeIdx = result.insertedAtIndex.coerceIn(0, p.mediaItemCount)
                 p.addMediaItem(safeIdx, toMediaItem(track))
+                applyShuffleOrderToPlayer(p)
             } ?: run {
                 pendingPlaylist = result.newState.tracks
                 pendingIndex = result.newState.currentIndex
@@ -292,7 +372,14 @@ object MusicPlayerManager {
             }
             _queue.value = result.newState.tracks
             _currentQueueIndex.value = result.newState.currentIndex
-            player?.addMediaItem(toMediaItem(track)) ?: run {
+            shuffleSession = shuffleSession?.onAddToQueueEnd(
+                insertedQueueIndex = result.insertedAtIndex,
+                newQueueSize = result.newState.tracks.size
+            )
+            player?.let { p ->
+                p.addMediaItem(toMediaItem(track))
+                applyShuffleOrderToPlayer(p)
+            } ?: run {
                 pendingPlaylist = result.newState.tracks
                 pendingIndex = result.newState.currentIndex
             }
@@ -306,9 +393,11 @@ object MusicPlayerManager {
             if (moved == state) return@launch
             _queue.value = moved.tracks
             _currentQueueIndex.value = moved.currentIndex
+            shuffleSession = shuffleSession?.onMoveQueueItem(fromIndex, toIndex)
             player?.let { p ->
                 if (fromIndex in 0 until p.mediaItemCount && toIndex in 0 until p.mediaItemCount) {
                     p.moveMediaItem(fromIndex, toIndex)
+                    applyShuffleOrderToPlayer(p)
                 }
             } ?: run {
                 pendingPlaylist = moved.tracks
@@ -324,14 +413,16 @@ object MusicPlayerManager {
             _currentQueueIndex.value = index
             _currentTrack.value = list[index]
             _currentPosition.value = 0L
+            shuffleSession = shuffleSession?.onSelectQueueIndexManually(index)
             player?.let { p ->
                 if (index < p.mediaItemCount) {
+                    suppressAutoTransitionSync = true
                     p.seekTo(index, 0L)
                     p.play()
                 }
             } ?: run {
                 pendingIndex = index
-                RecentlyPlayedManager.recordPlayed(list[index])
+                RecentlyPlayedManager.recordPlayed(list[index], playlistName = _activePlaylistKey.value)
             }
         }
     }
@@ -352,6 +443,7 @@ object MusicPlayerManager {
                     if (currentPosIdx >= 0 && currentPosIdx != targetIdx) {
                         val item = working.removeAt(currentPosIdx)
                         working.add(targetIdx, item)
+                        shuffleSession = shuffleSession?.onMoveQueueItem(currentPosIdx, targetIdx)
                         if (currentPosIdx < p.mediaItemCount && targetIdx < p.mediaItemCount) {
                             p.moveMediaItem(currentPosIdx, targetIdx)
                         }
@@ -359,11 +451,15 @@ object MusicPlayerManager {
                 }
                 _queue.value = working
                 _currentQueueIndex.value = p.currentMediaItemIndex.coerceIn(0, working.lastIndex)
+                applyShuffleOrderToPlayer(p)
             } else {
                 _queue.value = orderedTracks
                 _currentQueueIndex.value = newIdx
                 pendingPlaylist = orderedTracks
                 pendingIndex = newIdx
+                if (_isShuffle.value) {
+                    shuffleSession = ShuffleSession.create(orderedTracks.size, newIdx)
+                }
             }
         }
     }
@@ -400,6 +496,10 @@ object MusicPlayerManager {
 
             _queue.value = result.newState.tracks
             _currentQueueIndex.value = result.newState.currentIndex
+            shuffleSession = shuffleSession?.onRemoveQueueIndices(
+                removedIndices = result.removedIndices,
+                newQueueSize = result.newState.tracks.size
+            )
 
             val p = player
             if (result.newState.tracks.isEmpty()) {
@@ -409,6 +509,7 @@ object MusicPlayerManager {
                 _currentPosition.value = 0L
                 _duration.value = 0L
                 _isFullScreenPlayerVisible.value = false
+                shuffleSession = null
                 pendingPlaylist = null
                 pendingIndex = -1
                 p?.stop()
@@ -422,11 +523,13 @@ object MusicPlayerManager {
                         p.removeMediaItem(idx)
                     }
                 }
+                applyShuffleOrderToPlayer(p)
                 if (result.currentTrackChanged && result.newState.currentIndex in result.newState.tracks.indices) {
                     val nextTrack = result.newState.tracks[result.newState.currentIndex]
                     _currentTrack.value = nextTrack
                     _currentPosition.value = 0L
                     if (result.newState.currentIndex < p.mediaItemCount) {
+                        suppressAutoTransitionSync = true
                         p.seekTo(result.newState.currentIndex, 0L)
                     }
                 }
@@ -447,36 +550,103 @@ object MusicPlayerManager {
     }
 
     fun seekTo(positionMs: Long) {
-        player?.seekTo(positionMs)
-        _currentPosition.value = positionMs
+        val dur = _duration.value
+        val clamped = if (dur > 0L) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
+        player?.seekTo(clamped)
+        _currentPosition.value = clamped
+    }
+
+    fun seekBy(deltaMs: Long) {
+        val current = player?.currentPosition ?: _currentPosition.value
+        seekTo(current + deltaMs)
     }
 
     fun skipNext() {
         val list = _queue.value
-        player?.let {
-            if (it.hasNextMediaItem()) {
-                it.seekToNextMediaItem()
-            } else if (list.isNotEmpty()) {
-                it.seekTo(0, 0L)
+        if (list.isEmpty()) return
+        val p = player ?: return
+
+        if (_isShuffle.value) {
+            val session = shuffleSession ?: ShuffleSession.create(list.size, _currentQueueIndex.value.coerceAtLeast(0))
+            val res = session.stepNext(repeatAll = _repeatMode.value == RepeatMode.ALL)
+            shuffleSession = res.updatedSession
+            val targetIdx = res.nextIndex
+            if (targetIdx != null && targetIdx in 0 until p.mediaItemCount) {
+                suppressAutoTransitionSync = true
+                p.seekTo(targetIdx, 0L)
+                p.play()
+                applyShuffleOrderToPlayer(p)
             }
+            return
+        }
+
+        val currentIdx = p.currentMediaItemIndex
+        val nextIdx = when {
+            currentIdx + 1 < list.size -> currentIdx + 1
+            _repeatMode.value == RepeatMode.ALL -> 0
+            else -> null
+        }
+        if (nextIdx != null && nextIdx < p.mediaItemCount) {
+            suppressAutoTransitionSync = true
+            p.seekTo(nextIdx, 0L)
+            p.play()
         }
     }
 
     fun skipPrevious() {
         val list = _queue.value
-        player?.let {
-            if (it.hasPreviousMediaItem()) {
-                it.seekToPreviousMediaItem()
-            } else if (list.isNotEmpty()) {
-                it.seekTo(0, 0L)
+        if (list.isEmpty()) return
+        val p = player ?: return
+
+        if (_isShuffle.value) {
+            val session = shuffleSession ?: ShuffleSession.create(list.size, _currentQueueIndex.value.coerceAtLeast(0))
+            val res = session.stepPrevious(repeatAll = _repeatMode.value == RepeatMode.ALL)
+            shuffleSession = res.updatedSession
+            val targetIdx = res.targetIndex
+            if (targetIdx != null && targetIdx in 0 until p.mediaItemCount) {
+                suppressAutoTransitionSync = true
+                p.seekTo(targetIdx, 0L)
+                p.play()
+                applyShuffleOrderToPlayer(p)
+            } else {
+                p.seekTo(0L)
+                _currentPosition.value = 0L
             }
+            return
+        }
+
+        val currentIdx = p.currentMediaItemIndex
+        val prevIdx = when {
+            currentIdx > 0 -> currentIdx - 1
+            _repeatMode.value == RepeatMode.ALL -> list.lastIndex
+            else -> null
+        }
+        if (prevIdx != null && prevIdx in 0 until p.mediaItemCount) {
+            suppressAutoTransitionSync = true
+            p.seekTo(prevIdx, 0L)
+            p.play()
+        } else {
+            p.seekTo(0L)
+            _currentPosition.value = 0L
         }
     }
 
+    @OptIn(UnstableApi::class)
     fun toggleShuffle(context: Context? = null, availableTracks: List<TrackMetadata>? = null) {
         val nextShuffle = !_isShuffle.value
         _isShuffle.value = nextShuffle
-        player?.shuffleModeEnabled = nextShuffle
+
+        val list = _queue.value
+        shuffleSession = if (nextShuffle && list.isNotEmpty()) {
+            ShuffleSession.create(list.size, _currentQueueIndex.value.coerceAtLeast(0))
+        } else {
+            null
+        }
+
+        player?.let { p ->
+            p.shuffleModeEnabled = nextShuffle
+            applyShuffleOrderToPlayer(p)
+        }
 
         if (nextShuffle && _currentTrack.value == null && !availableTracks.isNullOrEmpty() && context != null) {
             val randomTrack = availableTracks.random()
@@ -510,7 +680,7 @@ object MusicPlayerManager {
                     _currentPosition.value = it.currentPosition.coerceAtLeast(0L)
                     _duration.value = it.duration.coerceAtLeast(0L)
                 }
-                delay(250)
+                delay(200)
             }
         }
     }

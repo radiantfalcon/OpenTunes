@@ -37,7 +37,7 @@ object AppConfig {
             outputDir = prefs.getString("output_dir", defaultDir) ?: defaultDir,
             sequentialNaming = prefs.getBoolean("sequential_naming", true),
             fetchLyrics = prefs.getBoolean("fetch_lyrics", true),
-            saveLrc = prefs.getBoolean("save_lrc", false),
+            saveLrc = prefs.getBoolean("save_lrc", true),
             embedCover = prefs.getBoolean("embed_cover", true),
             overwrite = prefs.getBoolean("overwrite", false),
             concurrentDownloads = prefs.getInt("concurrent_downloads", 3),

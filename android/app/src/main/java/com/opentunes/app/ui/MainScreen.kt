@@ -29,6 +29,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
@@ -59,11 +60,11 @@ import com.opentunes.app.ui.player.FullScreenPlayer
 import com.opentunes.app.ui.player.MiniPlayerBar
 import com.opentunes.app.ui.settings.SettingsScreen
 import com.opentunes.app.ui.splash.SplashScreen
-import com.opentunes.app.ui.theme.AccentBlue
 import com.opentunes.app.ui.theme.AmbientBackdrop
+import com.opentunes.app.ui.theme.LocalOpenTunesAccent
 import com.opentunes.app.ui.theme.LocalReducedMotion
 import com.opentunes.app.ui.theme.OpenTunesTheme
-import com.opentunes.app.ui.theme.rememberAmbientPalette
+import com.opentunes.app.ui.theme.rememberAmbientPaletteState
 
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
@@ -71,6 +72,7 @@ fun MainScreen() {
     val options by AppConfig.options.collectAsState()
     var showSplash by remember { mutableStateOf(true) }
     var currentTab by remember { mutableStateOf(AppTab.DOWNLOAD) }
+    var requestedLibraryPlaylist by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
 
     val currentTrack by MusicPlayerManager.currentTrack.collectAsState()
@@ -112,12 +114,11 @@ fun MainScreen() {
         if (showSplash) {
             SplashScreen(onSplashFinished = { showSplash = false })
         } else {
-            val fallbackAccent = if (options.dynamicColors && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                AccentBlue
-            }
-            val ambientPalette = rememberAmbientPalette(ambientSourceCover, fallbackAccent = fallbackAccent)
+            val fallbackAccent = MaterialTheme.colorScheme.primary
+            val ambientPaletteState = rememberAmbientPaletteState(
+                coverUrl = ambientSourceCover,
+                fallbackAccent = fallbackAccent
+            )
             val reducedMotion = LocalReducedMotion.current
             val fontScale = LocalDensity.current.fontScale
             val navInsetBottom = WindowInsets.navigationBars.asPaddingValues().calculateBottomPadding()
@@ -125,13 +126,11 @@ fun MainScreen() {
             val bottomClearance = navInsetBottom + (if (currentTrack != null) 172.dp else 100.dp) + extraFontRoom
             val playerOpen = isFullScreenPlayerVisible && currentTrack != null
 
-            OpenTunesTheme(
-                dynamicColor = options.dynamicColors,
-                amoledBlack = options.amoledBlack,
-                ambientAccent = ambientPalette.accentTint
+            CompositionLocalProvider(
+                LocalOpenTunesAccent provides ambientPaletteState.targetAccent
             ) {
                 AmbientBackdrop(
-                    palette = ambientPalette,
+                    paletteState = ambientPaletteState,
                     amoledBlack = options.amoledBlack,
                     modifier = Modifier.fillMaxSize()
                 ) {
@@ -168,8 +167,18 @@ fun MainScreen() {
                             modifier = Modifier.fillMaxSize()
                         ) { tab ->
                             when (tab) {
-                                AppTab.DOWNLOAD -> DownloadScreen(bottomOverlayPadding = bottomClearance)
-                                AppTab.LIBRARY -> LibraryScreen(bottomOverlayPadding = bottomClearance)
+                                AppTab.DOWNLOAD -> DownloadScreen(
+                                    bottomOverlayPadding = bottomClearance,
+                                    onOpenPlaylist = { playlistName ->
+                                        requestedLibraryPlaylist = playlistName
+                                        currentTab = AppTab.LIBRARY
+                                    }
+                                )
+                                AppTab.LIBRARY -> LibraryScreen(
+                                    bottomOverlayPadding = bottomClearance,
+                                    requestedPlaylistName = requestedLibraryPlaylist,
+                                    onPlaylistRequestConsumed = { requestedLibraryPlaylist = null }
+                                )
                                 AppTab.SETTINGS -> SettingsScreen(bottomOverlayPadding = bottomClearance)
                             }
                         }
@@ -203,12 +212,13 @@ fun MainScreen() {
                                     slideOutVertically(targetOffsetY = { it / 2 }) + fadeOut()
                                 }
                             ) {
-                                MiniPlayerBar(ambientPalette = ambientPalette)
+                                MiniPlayerBar(ambientPaletteState = ambientPaletteState)
                             }
 
                             BottomNavBar(
                                 currentTab = currentTab,
-                                onTabSelected = { currentTab = it }
+                                onTabSelected = { currentTab = it },
+                                accentState = ambientPaletteState.accentState
                             )
                         }
                     }
@@ -234,7 +244,7 @@ fun MainScreen() {
                         }
                     ) {
                         FullScreenPlayer(
-                            ambientPalette = ambientPalette,
+                            ambientPaletteState = ambientPaletteState,
                             onCollapse = { MusicPlayerManager.setFullScreenPlayerVisible(false) }
                         )
                     }

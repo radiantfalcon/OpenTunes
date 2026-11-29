@@ -8,15 +8,17 @@ import kotlin.math.pow
 data class AmbientPaletteArgb(
     val primaryArgb: Int,
     val secondaryArgb: Int,
-    val accentArgb: Int
+    val accentArgb: Int,
+    val tertiaryArgb: Int = primaryArgb
 )
 
 object AmbientColorMath {
-    // Curated deep slate-cobalt & deep sea-teal fallback (avoids generic blue-purple default)
+    // Rich deep indigo-teal studio fallback
     val FallbackPalette = AmbientPaletteArgb(
-        primaryArgb = 0xFF12263E.toInt(),
-        secondaryArgb = 0xFF0B2A2F.toInt(),
-        accentArgb = 0xFF8AB4F8.toInt()
+        primaryArgb = 0xFF132945.toInt(),
+        secondaryArgb = 0xFF0C2E35.toInt(),
+        accentArgb = 0xFF8AB4F8.toInt(),
+        tertiaryArgb = 0xFF1E1938.toInt()
     )
 
     private const val ON_ACCENT_ARGB = 0xFF071324.toInt()
@@ -81,17 +83,21 @@ object AmbientColorMath {
                 hueBuckets[secondBucket]
             )
         } else {
-            shiftLightness(primaryRaw, factor = 0.65f)
+            shiftHueAndLightness(primaryRaw, hueShiftDeg = 28f, lightnessFactor = 0.72f)
         }
 
-        val primaryBackdrop = clampForDarkBackdrop(primaryRaw, maxRelativeLuminance = 0.028, maxSaturation = 0.60f)
-        val secondaryBackdrop = clampForDarkBackdrop(secondaryRaw, maxRelativeLuminance = 0.020, maxSaturation = 0.52f)
+        val tertiaryRaw = shiftHueAndLightness(primaryRaw, hueShiftDeg = -32f, lightnessFactor = 0.54f)
+
+        val primaryBackdrop = clampForDarkBackdrop(primaryRaw, maxRelativeLuminance = 0.028, maxSaturation = 0.66f)
+        val secondaryBackdrop = clampForDarkBackdrop(secondaryRaw, maxRelativeLuminance = 0.022, maxSaturation = 0.58f)
+        val tertiaryBackdrop = clampForDarkBackdrop(tertiaryRaw, maxRelativeLuminance = 0.016, maxSaturation = 0.50f)
         val accent = ensureAccentLuminance(primaryRaw)
 
         return AmbientPaletteArgb(
             primaryArgb = primaryBackdrop,
             secondaryArgb = secondaryBackdrop,
-            accentArgb = accent
+            accentArgb = accent,
+            tertiaryArgb = tertiaryBackdrop
         )
     }
 
@@ -102,12 +108,12 @@ object AmbientColorMath {
     fun clampForDarkBackdrop(
         argb: Int,
         maxRelativeLuminance: Double = 0.028,
-        maxSaturation: Float = 0.60f
+        maxSaturation: Float = 0.66f
     ): Int {
         val hsl = FloatArray(3)
         rgbToHsl(argb, hsl)
-        hsl[1] = hsl[1].coerceIn(0.18f, maxSaturation)
-        hsl[2] = hsl[2].coerceIn(0.06f, 0.24f)
+        hsl[1] = hsl[1].coerceIn(0.22f, maxSaturation)
+        hsl[2] = hsl[2].coerceIn(0.08f, 0.25f)
 
         var candidate = hslToRgb(hsl)
         var guard = 0
@@ -174,10 +180,12 @@ object AmbientColorMath {
         return (0xFF shl 24) or (r shl 16) or (g shl 8) or b
     }
 
-    private fun shiftLightness(argb: Int, factor: Float): Int {
+    private fun shiftHueAndLightness(argb: Int, hueShiftDeg: Float, lightnessFactor: Float): Int {
         val hsl = FloatArray(3)
         rgbToHsl(argb, hsl)
-        hsl[2] = (hsl[2] * factor).coerceIn(0.05f, 0.18f)
+        hsl[0] = ((hsl[0] + hueShiftDeg) % 360f + 360f) % 360f
+        hsl[1] = (hsl[1] * 0.92f).coerceIn(0.20f, 0.75f)
+        hsl[2] = (hsl[2] * lightnessFactor).coerceIn(0.06f, 0.22f)
         return hslToRgb(hsl)
     }
 

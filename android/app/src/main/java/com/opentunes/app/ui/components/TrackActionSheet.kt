@@ -63,11 +63,11 @@ import com.opentunes.app.core.library.LibraryRepository
 import com.opentunes.app.core.models.TrackMetadata
 import com.opentunes.app.service.MusicPlayerManager
 import com.opentunes.app.ui.theme.CrimsonAlert
-import com.opentunes.app.ui.theme.GlassSurfaceElevated
-import com.opentunes.app.ui.theme.Glassmorphism
+import com.opentunes.app.ui.theme.DarkCardElevated
 import com.opentunes.app.ui.theme.HairlineDivider
 import com.opentunes.app.ui.theme.LocalOpenTunesAccent
 import com.opentunes.app.ui.theme.LocalReducedMotion
+import com.opentunes.app.ui.theme.PanelBorderStrong
 import com.opentunes.app.ui.theme.TextPrimary
 import com.opentunes.app.ui.theme.TextSecondary
 import com.opentunes.app.ui.theme.bouncyPress
@@ -107,10 +107,10 @@ fun TrackActionSheet(
                 .navigationBarsPadding()
                 .padding(bottom = 12.dp)
                 .clip(RoundedCornerShape(28.dp))
-                .background(GlassSurfaceElevated)
+                .background(DarkCardElevated)
                 .border(
-                    width = 1.dp,
-                    brush = Glassmorphism.specularBorder(0.42f, 0.10f),
+                    width = 0.9.dp,
+                    color = PanelBorderStrong,
                     shape = RoundedCornerShape(28.dp)
                 )
                 .padding(top = 10.dp, bottom = 10.dp)

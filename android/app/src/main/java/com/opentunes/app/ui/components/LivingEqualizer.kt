@@ -19,6 +19,8 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.TransformOrigin
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import com.opentunes.app.ui.theme.AccentBlue
@@ -72,7 +74,6 @@ fun LivingEqualizer(
         h2 = a2
         h3 = a3
     } else if (isPlaying) {
-        // Static active heights when Reduce Motion is active
         h1 = 0.65f
         h2 = 1.0f
         h3 = 0.50f
@@ -82,19 +83,36 @@ fun LivingEqualizer(
         h3 = 0.35f
     }
 
+    val barShape = RoundedCornerShape(50)
     Row(
         modifier = modifier.height(maxHeight),
         horizontalArrangement = Arrangement.spacedBy(2.5.dp),
         verticalAlignment = Alignment.Bottom
     ) {
-        listOf(h1, h2, h3).forEach { fraction ->
-            Box(
-                modifier = Modifier
-                    .width(barWidth)
-                    .height(maxHeight * fraction.coerceIn(0.25f, 1f))
-                    .clip(RoundedCornerShape(50))
-                    .background(color)
-            )
-        }
+        EqBar(barWidth, maxHeight, barShape, color, h1)
+        EqBar(barWidth, maxHeight, barShape, color, h2)
+        EqBar(barWidth, maxHeight, barShape, color, h3)
     }
+}
+
+@Composable
+private fun EqBar(
+    width: Dp,
+    height: Dp,
+    shape: RoundedCornerShape,
+    color: Color,
+    fraction: Float
+) {
+    // GPU-only vertical scale transform pinned to bottom edge -> zero layout invalidations per frame
+    Box(
+        modifier = Modifier
+            .width(width)
+            .height(height)
+            .graphicsLayer {
+                transformOrigin = TransformOrigin(0.5f, 1f)
+                scaleY = fraction.coerceIn(0.25f, 1f)
+            }
+            .clip(shape)
+            .background(color)
+    )
 }

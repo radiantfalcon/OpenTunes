@@ -81,7 +81,9 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.opentunes.app.R
 import com.opentunes.app.core.download.DownloadManager
+import com.opentunes.app.core.download.DownloadTaskSnapshot
 import com.opentunes.app.core.library.LibraryRepository
+import com.opentunes.app.core.library.PlayStatsLogic
 import com.opentunes.app.core.library.RecentlyPlayedManager
 import com.opentunes.app.core.models.PlaylistInfo
 import com.opentunes.app.core.models.TrackMetadata
@@ -92,8 +94,8 @@ import com.opentunes.app.ui.components.FeedbackTone
 import com.opentunes.app.ui.components.LiquidFeedbackManager
 import com.opentunes.app.ui.components.TrackActionSheet
 import com.opentunes.app.ui.components.UnifiedSongRow
+import com.opentunes.app.ui.theme.DarkPanelSurface
 import com.opentunes.app.ui.theme.Glassmorphism
-import com.opentunes.app.ui.theme.LiquidGlassSurface
 import com.opentunes.app.ui.theme.LocalOpenTunesAccent
 import com.opentunes.app.ui.theme.LocalReducedMotion
 import com.opentunes.app.ui.theme.OnAccent
@@ -117,7 +119,8 @@ object DownloadSearchState {
 @Composable
 fun DownloadScreen(
     modifier: Modifier = Modifier,
-    bottomOverlayPadding: Dp = 96.dp
+    bottomOverlayPadding: Dp = 96.dp,
+    onOpenPlaylist: (String) -> Unit = {}
 ) {
     var searchQuery by remember { DownloadSearchState::searchQuery }
     var isSearching by remember { DownloadSearchState::isSearching }
@@ -128,8 +131,16 @@ fun DownloadScreen(
 
     val tasks by DownloadManager.tasks.collectAsState()
     val batchSummary = rememberDownloadBatchSummary(tasks)
-    val recentTracks by RecentlyPlayedManager.recentTracks.collectAsState()
+    val playStats by RecentlyPlayedManager.playStats.collectAsState()
     val downloadedTracks by LibraryRepository.tracks.collectAsState()
+    val mostRepeated = remember(playStats, downloadedTracks) {
+        PlayStatsLogic.selectMostRepeated(
+            stats = playStats,
+            libraryTracks = downloadedTracks,
+            minRepeats = 2,
+            limit = 15
+        )
+    }
     val currentPlayingTrack by MusicPlayerManager.currentTrack.collectAsState()
     val isPlaying by MusicPlayerManager.isPlaying.collectAsState()
 
@@ -140,6 +151,12 @@ fun DownloadScreen(
     val accent = LocalOpenTunesAccent.current
     val reducedMotion = LocalReducedMotion.current
     var actionTargetTrack by remember { mutableStateOf<TrackMetadata?>(null) }
+
+    val isDirectLinkQuery = remember(searchQuery) {
+        SearchQueryClassifier.isDirectMediaLink(searchQuery) ||
+            SpotifyExtractor.isSpotifyUrl(searchQuery.trim()) ||
+            YouTubeMusicExtractor.isYouTubeUrl(searchQuery.trim())
+    }
 
     LaunchedEffect(searchQuery) {
         searchError = null
@@ -152,7 +169,7 @@ fun DownloadScreen(
             return@LaunchedEffect
         }
 
-        if (SpotifyExtractor.isSpotifyUrl(query) || YouTubeMusicExtractor.isYouTubeUrl(query)) {
+        if (isDirectLinkQuery) {
             searchResults = emptyList()
             isSearching = false
             isResolvingUrl = true
@@ -217,21 +234,20 @@ fun DownloadScreen(
             }
         }
 
-        // Liquid Glass Search Capsule
+        // Tonal Search Capsule (Liquid Glass reserved strictly for bottom chrome)
         item {
             var isFocused by remember { mutableStateOf(false) }
             val borderBrush = if (isFocused) {
                 Glassmorphism.glowBorder(accent, 0.85f)
             } else {
-                Glassmorphism.specularBorder(0.48f, 0.30f)
+                Glassmorphism.specularBorder(0.40f, 0.22f)
             }
 
-            LiquidGlassSurface(
+            DarkPanelSurface(
                 modifier = Modifier.fillMaxWidth(),
                 shape = CircleShape,
                 tint = if (isFocused) accent else Color.Transparent,
                 elevated = isFocused,
-                shadowElevation = if (isFocused) 12.dp else 6.dp,
                 borderBrush = borderBrush
             ) {
                 OutlinedTextField(
@@ -322,6 +338,7 @@ fun DownloadScreen(
                     onTrackPlay = { track, queueList ->
                         playTrackFromFeed(context, track, queueList, scope)
                     },
+                    onOpenPlaylist = onOpenPlaylist,
                     onTrackLongPress = { track ->
                         actionTargetTrack = track
                     },
@@ -331,14 +348,13 @@ fun DownloadScreen(
                 )
             }
 
-            // Secondary horizontal shelf (Recently played) when library has > 3 songs for visual rhythm
-            val recentShelf = recentTracks.ifEmpty { downloadedTracks.take(10) }
-            if (recentShelf.size > 3) {
+            // Most repeated shelf filtered strictly to tracks with repeatCount >= 2
+            if (mostRepeated.isNotEmpty()) {
                 item {
-                    RecentShelfSection(
-                        tracks = recentShelf,
+                    MostRepeatedShelfSection(
+                        tracks = mostRepeated,
                         onTrackClick = { track ->
-                            playTrackFromFeed(context, track, recentShelf, scope)
+                            playTrackFromFeed(context, track, mostRepeated, scope)
                         }
                     )
                 }
@@ -359,7 +375,7 @@ fun DownloadScreen(
             }
         } else if (searchError != null && searchResults.isEmpty() && resolvedPlaylist == null) {
             item {
-                LiquidGlassSurface(
+                DarkPanelSurface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(vertical = 8.dp)
@@ -376,8 +392,20 @@ fun DownloadScreen(
             }
         } else if (resolvedPlaylist != null) {
             val pl = resolvedPlaylist!!
+            val taskSnapshots = tasks.map {
+                DownloadTaskSnapshot(
+                    id = it.id,
+                    title = it.track.title,
+                    status = it.status.value,
+                    progressPercent = it.progressPercent.value,
+                    speedStr = it.speedStr.value,
+                    playlistTitle = it.playlistTitle
+                )
+            }
+            val isPlaylistActive = SearchQueryClassifier.isPlaylistDownloading(pl.title, taskSnapshots)
+
             item {
-                LiquidGlassSurface(
+                DarkPanelSurface(
                     modifier = Modifier
                         .fillMaxWidth()
                         .padding(bottom = 16.dp),
@@ -424,28 +452,33 @@ fun DownloadScreen(
 
                             Button(
                                 onClick = {
-                                    DownloadManager.enqueuePlaylist(pl)
-                                    LiquidFeedbackManager.show(
-                                        "Queued ${pl.totalTracks} songs",
-                                        FeedbackTone.SUCCESS
-                                    )
+                                    if (!isPlaylistActive) {
+                                        DownloadManager.enqueuePlaylist(pl)
+                                        LiquidFeedbackManager.show(
+                                            "Queued ${pl.totalTracks} songs",
+                                            FeedbackTone.SUCCESS
+                                        )
+                                    }
                                 },
+                                enabled = !isPlaylistActive,
                                 shape = CircleShape,
                                 colors = ButtonDefaults.buttonColors(
                                     containerColor = accent,
-                                    contentColor = OnAccent
+                                    contentColor = OnAccent,
+                                    disabledContainerColor = accent.copy(alpha = 0.24f),
+                                    disabledContentColor = TextPrimary
                                 ),
                                 contentPadding = PaddingValues(horizontal = 16.dp, vertical = 12.dp),
                                 modifier = Modifier.defaultMinSize(minHeight = 48.dp)
                             ) {
                                 Icon(
-                                    imageVector = Icons.Rounded.Download,
+                                    imageVector = if (isPlaylistActive) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
                                     contentDescription = null,
                                     modifier = Modifier.size(16.dp)
                                 )
                                 Spacer(modifier = Modifier.width(6.dp))
                                 Text(
-                                    text = "Download all (${pl.totalTracks})",
+                                    text = if (isPlaylistActive) "Downloading" else "Download all (${pl.totalTracks})",
                                     fontWeight = FontWeight.Bold,
                                     fontSize = 13.sp
                                 )
@@ -468,7 +501,17 @@ fun DownloadScreen(
                     CircularProgressIndicator(color = accent, modifier = Modifier.size(28.dp))
                 }
             }
-        } else if (searchQuery.isNotBlank() && searchResults.isEmpty() && !isResolvingUrl && searchError == null) {
+        } else if (
+            SearchQueryClassifier.shouldShowNoSearchResults(
+                query = searchQuery,
+                isDirectLink = isDirectLinkQuery,
+                isSearching = isSearching,
+                isResolvingUrl = isResolvingUrl,
+                hasResolvedPlaylist = resolvedPlaylist != null,
+                hasError = searchError != null,
+                searchResultsEmpty = searchResults.isEmpty()
+            )
+        ) {
             item {
                 Text(
                     text = "No matching tracks found for \"$searchQuery\".",
@@ -559,7 +602,7 @@ fun DownloadScreen(
 }
 
 @Composable
-private fun RecentShelfSection(
+private fun MostRepeatedShelfSection(
     tracks: List<TrackMetadata>,
     onTrackClick: (TrackMetadata) -> Unit
 ) {
@@ -572,7 +615,7 @@ private fun RecentShelfSection(
             .padding(top = 6.dp, bottom = 12.dp)
     ) {
         Text(
-            text = "Recently played",
+            text = "Most repeated",
             color = TextPrimary,
             fontSize = 18.sp,
             fontWeight = FontWeight.Bold,

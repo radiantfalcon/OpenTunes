@@ -37,6 +37,7 @@ import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Pause
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.SkipNext
+import androidx.compose.material.icons.rounded.SkipPrevious
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -47,7 +48,7 @@ import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.draw.drawWithContent
+import androidx.compose.ui.draw.drawBehind
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
@@ -66,7 +67,7 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import com.opentunes.app.service.MusicPlayerManager
-import com.opentunes.app.ui.theme.AmbientPalette
+import com.opentunes.app.ui.theme.AmbientPaletteState
 import com.opentunes.app.ui.theme.Glassmorphism
 import com.opentunes.app.ui.theme.LiquidGlassSurface
 import com.opentunes.app.ui.theme.LocalOpenTunesAccent
@@ -81,35 +82,27 @@ import kotlin.math.abs
 @OptIn(ExperimentalFoundationApi::class)
 @Composable
 fun MiniPlayerBar(
-    ambientPalette: AmbientPalette,
+    ambientPaletteState: AmbientPaletteState,
     modifier: Modifier = Modifier
 ) {
     val track by MusicPlayerManager.currentTrack.collectAsState()
     val isPlaying by MusicPlayerManager.isPlaying.collectAsState()
-    val position by MusicPlayerManager.currentPosition.collectAsState()
-    val duration by MusicPlayerManager.duration.collectAsState()
 
     val currentTrack = track ?: return
     val accent = LocalOpenTunesAccent.current
     val reducedMotion = LocalReducedMotion.current
     val scope = rememberCoroutineScope()
 
-    val rawProgress = if (duration > 0L) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
-    val animatedProgress by animateFloatAsState(
-        targetValue = rawProgress,
-        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.9f, stiffness = 180f),
-        label = "MiniPlayerProgress"
-    )
-
     val swipeOffsetX = remember { Animatable(0f) }
     val capsuleInteraction = remember { MutableInteractionSource() }
+    val prevInteraction = remember { MutableInteractionSource() }
     val playInteraction = remember { MutableInteractionSource() }
     val nextInteraction = remember { MutableInteractionSource() }
 
     Box(
         modifier = modifier
             .fillMaxWidth()
-            .padding(horizontal = 14.dp),
+            .padding(horizontal = 12.dp),
         contentAlignment = Alignment.Center
     ) {
         LiquidGlassSurface(
@@ -198,52 +191,23 @@ fun MiniPlayerBar(
                     onClick = { MusicPlayerManager.setFullScreenPlayerVisible(true) }
                 ),
             shape = CircleShape,
-            tint = ambientPalette.primaryGlow,
+            tint = ambientPaletteState.snapshot().primaryGlow,
             elevated = true,
             shadowElevation = 18.dp,
-            borderBrush = Glassmorphism.glowBorder(accent, alpha = 0.48f)
+            borderBrush = Glassmorphism.glowBorder(accent, alpha = 0.52f)
         ) {
-            Box(
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .drawWithContent {
-                        drawContent()
-                        val insetX = 28.dp.toPx()
-                        val trackY = size.height - 2.dp.toPx()
-                        val usableWidth = (size.width - insetX * 2f).coerceAtLeast(0f)
-                        if (usableWidth > 0f) {
-                            drawLine(
-                                color = Color.White.copy(alpha = 0.40f),
-                                start = Offset(insetX, trackY),
-                                end = Offset(insetX + usableWidth, trackY),
-                                strokeWidth = 2.dp.toPx(),
-                                cap = StrokeCap.Round
-                            )
-                            val activeEnd = insetX + usableWidth * animatedProgress
-                            if (animatedProgress > 0.002f) {
-                                drawLine(
-                                    color = accent.copy(alpha = 0.30f),
-                                    start = Offset(insetX, trackY),
-                                    end = Offset(activeEnd, trackY),
-                                    strokeWidth = 4.5.dp.toPx(),
-                                    cap = StrokeCap.Round
-                                )
-                                drawLine(
-                                    color = accent,
-                                    start = Offset(insetX, trackY),
-                                    end = Offset(activeEnd, trackY),
-                                    strokeWidth = 2.2.dp.toPx(),
-                                    cap = StrokeCap.Round
-                                )
-                            }
-                        }
-                    }
-            ) {
+            Box(modifier = Modifier.fillMaxWidth()) {
+                MiniPlayerProgressOverlay(
+                    accent = accent,
+                    reducedMotion = reducedMotion,
+                    modifier = Modifier.matchParentSize()
+                )
+
                 Row(
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 64.dp)
-                        .padding(start = 10.dp, end = 6.dp, top = 8.dp, bottom = 10.dp),
+                        .padding(start = 10.dp, end = 4.dp, top = 8.dp, bottom = 10.dp),
                     verticalAlignment = Alignment.CenterVertically,
                     horizontalArrangement = Arrangement.SpaceBetween
                 ) {
@@ -265,7 +229,7 @@ fun MiniPlayerBar(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(44.dp)
+                                    .size(42.dp)
                                     .clip(CircleShape)
                                     .background(Color(0xFF1F2635))
                                     .border(1.dp, Color.White.copy(alpha = 0.24f), CircleShape),
@@ -283,12 +247,12 @@ fun MiniPlayerBar(
                                         imageVector = Icons.Rounded.MusicNote,
                                         contentDescription = null,
                                         tint = TextSecondary,
-                                        modifier = Modifier.size(20.dp)
+                                        modifier = Modifier.size(19.dp)
                                     )
                                 }
                             }
 
-                            Spacer(modifier = Modifier.width(12.dp))
+                            Spacer(modifier = Modifier.width(10.dp))
 
                             Column(modifier = Modifier.weight(1f)) {
                                 Text(
@@ -316,9 +280,30 @@ fun MiniPlayerBar(
                     }
 
                     Row(
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp)
+                        verticalAlignment = Alignment.CenterVertically
                     ) {
+                        Box(
+                            modifier = Modifier
+                                .size(48.dp)
+                                .clip(CircleShape)
+                                .bouncyPress(prevInteraction, pressedScale = 0.88f)
+                                .clickable(
+                                    interactionSource = prevInteraction,
+                                    indication = null,
+                                    role = Role.Button,
+                                    onClickLabel = "Previous track",
+                                    onClick = { MusicPlayerManager.skipPrevious() }
+                                ),
+                            contentAlignment = Alignment.Center
+                        ) {
+                            Icon(
+                                imageVector = Icons.Rounded.SkipPrevious,
+                                contentDescription = "Previous track",
+                                tint = TextPrimary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+
                         Box(
                             modifier = Modifier
                                 .size(48.dp)
@@ -335,10 +320,10 @@ fun MiniPlayerBar(
                         ) {
                             Box(
                                 modifier = Modifier
-                                    .size(38.dp)
+                                    .size(36.dp)
                                     .clip(CircleShape)
-                                    .background(accent.copy(alpha = 0.22f))
-                                    .border(0.8.dp, accent.copy(alpha = 0.45f), CircleShape),
+                                    .background(accent.copy(alpha = 0.24f))
+                                    .border(0.8.dp, accent.copy(alpha = 0.48f), CircleShape),
                                 contentAlignment = Alignment.Center
                             ) {
                                 AnimatedContent(
@@ -357,7 +342,7 @@ fun MiniPlayerBar(
                                         imageVector = if (playing) Icons.Rounded.Pause else Icons.Rounded.PlayArrow,
                                         contentDescription = if (playing) "Pause" else "Play",
                                         tint = TextPrimary,
-                                        modifier = Modifier.size(22.dp)
+                                        modifier = Modifier.size(20.dp)
                                     )
                                 }
                             }
@@ -381,7 +366,7 @@ fun MiniPlayerBar(
                                 imageVector = Icons.Rounded.SkipNext,
                                 contentDescription = "Next track",
                                 tint = TextPrimary,
-                                modifier = Modifier.size(24.dp)
+                                modifier = Modifier.size(22.dp)
                             )
                         }
                     }
@@ -389,4 +374,57 @@ fun MiniPlayerBar(
             }
         }
     }
+}
+
+/**
+ * Leaf Draw-phase progress track isolated from outer MiniPlayerBar recompositions.
+ */
+@Composable
+private fun MiniPlayerProgressOverlay(
+    accent: Color,
+    reducedMotion: Boolean,
+    modifier: Modifier = Modifier
+) {
+    val position by MusicPlayerManager.currentPosition.collectAsState()
+    val duration by MusicPlayerManager.duration.collectAsState()
+    val rawProgress = if (duration > 0L) (position.toFloat() / duration.toFloat()).coerceIn(0f, 1f) else 0f
+    val animatedProgress by animateFloatAsState(
+        targetValue = rawProgress,
+        animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.9f, stiffness = 200f),
+        label = "MiniPlayerProgressLeaf"
+    )
+
+    Box(
+        modifier = modifier.drawBehind {
+            val insetX = 28.dp.toPx()
+            val trackY = size.height - 2.dp.toPx()
+            val usableWidth = (size.width - insetX * 2f).coerceAtLeast(0f)
+            if (usableWidth > 0f) {
+                drawLine(
+                    color = Color.White.copy(alpha = 0.36f),
+                    start = Offset(insetX, trackY),
+                    end = Offset(insetX + usableWidth, trackY),
+                    strokeWidth = 2.dp.toPx(),
+                    cap = StrokeCap.Round
+                )
+                val activeEnd = insetX + usableWidth * animatedProgress
+                if (animatedProgress > 0.002f) {
+                    drawLine(
+                        color = accent.copy(alpha = 0.32f),
+                        start = Offset(insetX, trackY),
+                        end = Offset(activeEnd, trackY),
+                        strokeWidth = 4.5.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                    drawLine(
+                        color = accent,
+                        start = Offset(insetX, trackY),
+                        end = Offset(activeEnd, trackY),
+                        strokeWidth = 2.2.dp.toPx(),
+                        cap = StrokeCap.Round
+                    )
+                }
+            }
+        }
+    )
 }

@@ -22,11 +22,7 @@ object AppConfig {
 
     private fun getDefaultMusicDir(): String {
         val musicDir = Environment.getExternalStoragePublicDirectory(Environment.DIRECTORY_MUSIC)
-        val openTunesDir = File(musicDir, "OpenTunes")
-        if (!openTunesDir.exists()) {
-            openTunesDir.mkdirs()
-        }
-        return openTunesDir.absolutePath
+        return File(musicDir, "OpenTunes").absolutePath
     }
 
     private fun loadConfig() {

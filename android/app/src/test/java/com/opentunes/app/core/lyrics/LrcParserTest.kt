@@ -103,4 +103,53 @@ class LrcParserTest {
             tempDir.deleteRecursively()
         }
     }
+
+    @Test
+    fun `parses enhanced LRC inline word timestamps cleanly`() {
+        val enhanced = """
+            [00:10.00]<00:10.00>Hello <00:10.45>darkness <00:11.10>my <00:11.40>old <00:11.80>friend<00:12.40>
+            [00:13.00]Simple next line
+        """.trimIndent()
+
+        val parsed = LrcParser.parse(enhanced)
+        assertTrue(parsed.isSynced)
+        assertEquals(2, parsed.lines.size)
+
+        val firstLine = parsed.lines[0]
+        assertEquals("Hello darkness my old friend", firstLine.text)
+        assertEquals(5, firstLine.words.size)
+        assertEquals("Hello ", firstLine.words[0].text)
+        assertEquals(10_000L, firstLine.words[0].startMs)
+        assertEquals(10_450L, firstLine.words[0].endMs)
+        assertEquals("friend", firstLine.words[4].text)
+        assertEquals(11_800L, firstLine.words[4].startMs)
+        assertEquals(12_400L, firstLine.words[4].endMs)
+    }
+
+    @Test
+    fun `standard line-level LRC generates weighted monotonic word spans and left-to-right fill progress`() {
+        val raw = """
+            [00:10.00]Short wonderfully, fast!
+            [00:14.00]Next verse
+        """.trimIndent()
+
+        val parsed = LrcParser.parse(raw)
+        assertEquals(2, parsed.lines.size)
+        val line = parsed.lines[0]
+        assertEquals(3, line.words.size)
+
+        // Longer weighted word with punctuation receives longer duration than "Short"
+        val w0 = line.words[0]
+        val w1 = line.words[1]
+        assertEquals(10_000L, w0.startMs)
+        assertTrue(w0.endMs > w0.startMs)
+        assertEquals(w0.endMs, w1.startMs)
+        assertTrue((w1.endMs - w1.startMs) > (w0.endMs - w0.startMs))
+
+        // Left-to-right progress calculation
+        assertEquals(0.0f, LrcParser.computeWordFillProgress(w0, w0.startMs - 50L), 0.001f)
+        val midMs = (w0.startMs + w0.endMs) / 2L
+        assertEquals(0.5f, LrcParser.computeWordFillProgress(w0, midMs), 0.05f)
+        assertEquals(1.0f, LrcParser.computeWordFillProgress(w0, w0.endMs + 20L), 0.001f)
+    }
 }

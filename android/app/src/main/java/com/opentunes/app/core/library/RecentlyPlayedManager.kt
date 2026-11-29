@@ -37,8 +37,12 @@ object RecentlyPlayedManager {
     private const val MAX_RECENT = 25
 
     fun init(context: Context) {
-        prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        loadAll()
+        prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
+        scope.launch {
+            mutex.withLock {
+                loadAll()
+            }
+        }
     }
 
     fun recordPlayed(track: TrackMetadata, playlistName: String? = null) {

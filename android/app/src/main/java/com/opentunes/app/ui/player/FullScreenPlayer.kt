@@ -65,37 +65,49 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.withFrameNanos
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.clipToBounds
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.draw.drawWithContent
 import androidx.compose.ui.draw.shadow
 import androidx.compose.ui.focus.focusProperties
+import androidx.compose.ui.graphics.BlendMode
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.CompositingStrategy
+import androidx.compose.ui.graphics.drawscope.clipRect
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.util.VelocityTracker
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.Role
-import androidx.compose.ui.semantics.invisibleToUser
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.min
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.opentunes.app.core.lyrics.LrcParser
 import com.opentunes.app.core.lyrics.LyricsFetcher
 import com.opentunes.app.core.lyrics.ParsedLyrics
@@ -106,7 +118,6 @@ import com.opentunes.app.ui.components.LivingEqualizer
 import com.opentunes.app.ui.components.TrackActionSheet
 import com.opentunes.app.ui.theme.AmbientBackdrop
 import com.opentunes.app.ui.theme.AmbientPaletteState
-import com.opentunes.app.ui.theme.DarkCard
 import com.opentunes.app.ui.theme.DarkCardElevated
 import com.opentunes.app.ui.theme.DarkPanelSurface
 import com.opentunes.app.ui.theme.Glassmorphism
@@ -115,14 +126,15 @@ import com.opentunes.app.ui.theme.LocalAmoledBlack
 import com.opentunes.app.ui.theme.LocalOpenTunesAccent
 import com.opentunes.app.ui.theme.LocalReducedMotion
 import com.opentunes.app.ui.theme.OpenTunesMotion
-import com.opentunes.app.ui.theme.PanelBorderStrong
 import com.opentunes.app.ui.theme.PanelBorderSubtle
+import com.opentunes.app.ui.theme.RefreshRateMath
 import com.opentunes.app.ui.theme.TabularSubtleStyle
 import com.opentunes.app.ui.theme.TabularTelemetryStyle
 import com.opentunes.app.ui.theme.TextPrimary
 import com.opentunes.app.ui.theme.TextSecondary
 import com.opentunes.app.ui.theme.bouncyPress
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import java.util.Locale
 import kotlin.math.abs
@@ -158,7 +170,8 @@ fun FullScreenPlayer(
     var parsedLyrics by remember { mutableStateOf(ParsedLyrics(emptyList(), false, emptyList())) }
     var isLoadingLyrics by remember { mutableStateOf(false) }
 
-    val isDrawerOpen = drawerFraction.value > 0.35f
+    val isDrawerOpen by remember { derivedStateOf { drawerFraction.value > 0.35f } }
+    val isDrawerVisible by remember { derivedStateOf { drawerFraction.value > 0.01f || drawerFraction.isRunning } }
 
     fun animateDrawerTo(target: Float, tab: PlayerDrawerTab? = null) {
         if (tab != null) activeDrawerTab = tab
@@ -210,6 +223,12 @@ fun FullScreenPlayer(
         Column(
             modifier = Modifier
                 .fillMaxSize()
+                .drawBehind {
+                    val veilAlpha = (drawerFraction.value * 0.28f).coerceIn(0f, 0.28f)
+                    if (veilAlpha > 0.005f) {
+                        drawRect(Color.Black.copy(alpha = veilAlpha))
+                    }
+                }
                 .statusBarsPadding()
                 .navigationBarsPadding()
                 .displayCutoutPadding()
@@ -296,6 +315,7 @@ fun FullScreenPlayer(
                 modifier = Modifier
                     .weight(1f)
                     .fillMaxWidth()
+                    .clipToBounds()
             ) {
                 val maxH = maxHeight
                 val maxW = maxWidth
@@ -314,9 +334,7 @@ fun FullScreenPlayer(
                         .fillMaxWidth()
                         .height(stageAreaHeight)
                         .padding(horizontal = 22.dp)
-                        .semantics {
-                            if (isDrawerOpen) invisibleToUser()
-                        }
+                        .then(if (isDrawerOpen) Modifier.clearAndSetSemantics {} else Modifier)
                         .focusProperties {
                             canFocus = !isDrawerOpen
                         }
@@ -539,8 +557,7 @@ fun FullScreenPlayer(
                     Spacer(modifier = Modifier.height(10.dp))
                 }
 
-                // 2. GPU-Translated YT-Music Up Next & Lyrics Bottom Drawer
-                val drawerBg = if (amoled) Color(0xF70A0D14) else DarkCard
+                // 2. Seamless Gradient-Blended Up Next & Word-Synced Lyrics Drawer (zero boxed highlight)
                 Column(
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
@@ -548,18 +565,11 @@ fun FullScreenPlayer(
                         .graphicsLayer {
                             translationY = (1f - drawerFraction.value) * travelPx
                         }
-                        .clip(RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp))
-                        .background(drawerBg)
-                        .border(
-                            width = 0.85.dp,
-                            color = PanelBorderStrong.copy(alpha = 0.55f),
-                            shape = RoundedCornerShape(topStart = 24.dp, topEnd = 24.dp)
-                        )
                         .pointerInput(Unit) {
                             detectTapGestures { /* prevent stray drawer taps from leaking to player stage */ }
                         }
                 ) {
-                    // Draggable handle + Docked current track header (visible when pulled open)
+                    // Draggable handle + Docked current track header (blended cleanly above backdrop)
                     Column(
                         modifier = Modifier
                             .fillMaxWidth()
@@ -603,14 +613,21 @@ fun FullScreenPlayer(
                             )
                         }
 
-                        if (drawerFraction.value > 0.25f) {
-                            DockedDrawerTrackHeader(
-                                track = currentTrack,
-                                isPlaying = isPlaying,
-                                accent = accent,
-                                onTogglePlay = { MusicPlayerManager.togglePlayPause() },
-                                onCollapseDrawer = { animateDrawerTo(0f) }
-                            )
+                        val showDockedHeader by remember { derivedStateOf { drawerFraction.value > 0.12f } }
+                        if (showDockedHeader) {
+                            Box(
+                                modifier = Modifier.graphicsLayer {
+                                    alpha = ((drawerFraction.value - 0.10f) / 0.25f).coerceIn(0f, 1f)
+                                }
+                            ) {
+                                DockedDrawerTrackHeader(
+                                    track = currentTrack,
+                                    isPlaying = isPlaying,
+                                    accent = accent,
+                                    onTogglePlay = { MusicPlayerManager.togglePlayPause() },
+                                    onCollapseDrawer = { animateDrawerTo(0f) }
+                                )
+                            }
                         }
 
                         // Collapsed & Expanded YT-Music Tab Strip (UP NEXT | LYRICS)
@@ -656,13 +673,38 @@ fun FullScreenPlayer(
                         Box(
                             modifier = Modifier
                                 .fillMaxWidth()
-                                .height(0.7.dp)
+                                .height(0.65.dp)
                                 .background(HairlineDivider)
                         )
                     }
 
-                    // Drawer body (Up Next bi-directional queue OR Interactive .lrc Lyrics)
-                    Box(modifier = Modifier.weight(1f).fillMaxWidth()) {
+                    // Blended drawer viewport with subtle top-edge scroll fade mask
+                    val drawerFadeMask = remember {
+                        Brush.verticalGradient(
+                            colorStops = arrayOf(
+                                0.0f to Color.Transparent,
+                                0.055f to Color.Black,
+                                1.0f to Color.Black
+                            )
+                        )
+                    }
+                    Box(
+                        modifier = Modifier
+                            .weight(1f)
+                            .fillMaxWidth()
+                            .focusProperties { canFocus = isDrawerOpen }
+                            .then(if (isDrawerOpen) Modifier else Modifier.clearAndSetSemantics {})
+                            .graphicsLayer {
+                                compositingStrategy = CompositingStrategy.Offscreen
+                            }
+                            .drawWithContent {
+                                drawContent()
+                                drawRect(
+                                    brush = drawerFadeMask,
+                                    blendMode = BlendMode.DstIn
+                                )
+                            }
+                    ) {
                         if (activeDrawerTab == PlayerDrawerTab.UP_NEXT) {
                             DrawerUpNextQueue(
                                 queue = queue,
@@ -675,6 +717,7 @@ fun FullScreenPlayer(
                             DrawerLyricsView(
                                 parsedLyrics = parsedLyrics,
                                 isLoading = isLoadingLyrics,
+                                isDrawerVisible = isDrawerVisible,
                                 accent = accent,
                                 reducedMotion = reducedMotion
                             )
@@ -785,6 +828,7 @@ private fun InteractiveHeroCoverStage(
             }
     ) {
         val maxShift = 180f
+        val context = LocalContext.current
         AnimatedContent(
             targetState = track,
             transitionSpec = {
@@ -806,8 +850,11 @@ private fun InteractiveHeroCoverStage(
         ) { activeTrack ->
             Box(modifier = Modifier.fillMaxSize(), contentAlignment = Alignment.Center) {
                 if (!activeTrack.coverUrl.isNullOrBlank()) {
+                    val coverRequest = remember(activeTrack.coverUrl, context) {
+                        ImageRequest.Builder(context).data(activeTrack.coverUrl).size(720).build()
+                    }
                     AsyncImage(
-                        model = activeTrack.coverUrl,
+                        model = coverRequest,
                         contentDescription = "${activeTrack.title} album art",
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop
@@ -912,6 +959,7 @@ private fun DockedDrawerTrackHeader(
     onTogglePlay: () -> Unit,
     onCollapseDrawer: () -> Unit
 ) {
+    val context = LocalContext.current
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -928,8 +976,11 @@ private fun DockedDrawerTrackHeader(
             contentAlignment = Alignment.Center
         ) {
             if (!track.coverUrl.isNullOrBlank()) {
+                val dockedCoverRequest = remember(track.coverUrl, context) {
+                    ImageRequest.Builder(context).data(track.coverUrl).size(144).build()
+                }
                 AsyncImage(
-                    model = track.coverUrl,
+                    model = dockedCoverRequest,
                     contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop
@@ -1034,6 +1085,7 @@ private fun DrawerUpNextQueue(
     drawerOpenTrigger: Boolean
 ) {
     val listState = rememberLazyListState()
+    val context = LocalContext.current
 
     val queueWithKeys = remember(queue) {
         val seenCounts = mutableMapOf<String, Int>()
@@ -1079,8 +1131,11 @@ private fun DrawerUpNextQueue(
                     contentAlignment = Alignment.Center
                 ) {
                     if (!qTrack.coverUrl.isNullOrBlank()) {
+                        val qCoverRequest = remember(qTrack.coverUrl, context) {
+                            ImageRequest.Builder(context).data(qTrack.coverUrl).size(144).build()
+                        }
                         AsyncImage(
-                            model = qTrack.coverUrl,
+                            model = qCoverRequest,
                             contentDescription = null,
                             modifier = Modifier.fillMaxSize(),
                             contentScale = ContentScale.Crop
@@ -1124,10 +1179,12 @@ private fun DrawerUpNextQueue(
     }
 }
 
+@OptIn(ExperimentalLayoutApi::class)
 @Composable
 private fun DrawerLyricsView(
     parsedLyrics: ParsedLyrics,
     isLoading: Boolean,
+    isDrawerVisible: Boolean,
     accent: Color,
     reducedMotion: Boolean
 ) {
@@ -1139,8 +1196,31 @@ private fun DrawerLyricsView(
     }
 
     if (parsedLyrics.isSynced && parsedLyrics.lines.isNotEmpty()) {
-        val positionMs by MusicPlayerManager.currentPosition.collectAsState()
-        val activeIndex = LrcParser.findActiveLineIndex(parsedLyrics.lines, positionMs)
+        val clockAnchor by MusicPlayerManager.clockAnchor.collectAsState()
+        val livePositionState = remember { mutableLongStateOf(clockAnchor.positionMs) }
+
+        LaunchedEffect(clockAnchor, isDrawerVisible, reducedMotion) {
+            livePositionState.longValue = clockAnchor.positionMs
+            if (!isDrawerVisible || !clockAnchor.isPlaying || reducedMotion) return@LaunchedEffect
+            while (isActive) {
+                withFrameNanos { _ ->
+                    livePositionState.longValue = RefreshRateMath.interpolatePlaybackPositionMs(
+                        anchorPositionMs = clockAnchor.positionMs,
+                        anchorElapsedNanos = clockAnchor.elapsedRealtimeNanos,
+                        nowElapsedNanos = android.os.SystemClock.elapsedRealtimeNanos(),
+                        isPlaying = clockAnchor.isPlaying,
+                        playbackSpeed = clockAnchor.playbackSpeed,
+                        durationMs = clockAnchor.durationMs
+                    )
+                }
+            }
+        }
+
+        val activeIndex by remember(parsedLyrics.lines) {
+            derivedStateOf {
+                LrcParser.findActiveLineIndex(parsedLyrics.lines, livePositionState.longValue)
+            }
+        }
         val listState = rememberLazyListState()
 
         LaunchedEffect(activeIndex) {
@@ -1157,54 +1237,63 @@ private fun DrawerLyricsView(
         LazyColumn(
             state = listState,
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 20.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(16.dp)
         ) {
             itemsIndexed(parsedLyrics.lines, key = { idx, line -> "${idx}_${line.timeMs}" }) { idx, line ->
                 val isCurrent = idx == activeIndex
                 val isPast = activeIndex >= 0 && idx < activeIndex
+                val interaction = remember { MutableInteractionSource() }
+
                 Box(
                     modifier = Modifier
                         .fillMaxWidth()
                         .defaultMinSize(minHeight = 48.dp)
-                        .clip(RoundedCornerShape(14.dp))
-                        .background(if (isCurrent) accent.copy(alpha = 0.14f) else Color.Transparent)
                         .clickable(
+                            interactionSource = interaction,
+                            indication = null,
                             role = Role.Button,
                             onClickLabel = "Seek to lyric line ${line.text}"
                         ) {
                             MusicPlayerManager.seekTo(line.timeMs)
                         }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                        .padding(vertical = 4.dp),
                     contentAlignment = Alignment.CenterStart
                 ) {
-                    Text(
-                        text = line.text,
-                        color = when {
-                            isCurrent -> TextPrimary
-                            isPast -> TextSecondary.copy(alpha = 0.65f)
-                            else -> TextPrimary.copy(alpha = 0.80f)
-                        },
-                        fontSize = if (isCurrent) 20.sp else 16.sp,
-                        fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.Medium,
-                        lineHeight = if (isCurrent) 27.sp else 23.sp
-                    )
+                    if (isCurrent && line.words.isNotEmpty() && !reducedMotion) {
+                        WordSyncedLyricLine(
+                            line = line,
+                            positionProvider = { livePositionState.longValue }
+                        )
+                    } else {
+                        Text(
+                            text = line.text,
+                            color = when {
+                                isCurrent -> Color.White
+                                isPast -> TextPrimary.copy(alpha = 0.68f)
+                                else -> TextPrimary.copy(alpha = 0.60f)
+                            },
+                            fontSize = if (isCurrent) 22.sp else 17.sp,
+                            fontWeight = if (isCurrent) FontWeight.Bold else FontWeight.SemiBold,
+                            lineHeight = if (isCurrent) 30.sp else 24.sp
+                        )
+                    }
                 }
             }
         }
     } else if (parsedLyrics.plainFallback.isNotEmpty()) {
         LazyColumn(
             modifier = Modifier.fillMaxSize(),
-            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 18.dp),
-            verticalArrangement = Arrangement.spacedBy(10.dp)
+            contentPadding = PaddingValues(horizontal = 22.dp, vertical = 22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
         ) {
             itemsIndexed(parsedLyrics.plainFallback, key = { idx, _ -> idx }) { _, lineText ->
                 Text(
                     text = lineText,
-                    color = TextPrimary,
-                    fontSize = 17.sp,
+                    color = TextPrimary.copy(alpha = 0.90f),
+                    fontSize = 18.sp,
                     fontWeight = FontWeight.Medium,
-                    lineHeight = 26.sp
+                    lineHeight = 27.sp
                 )
             }
         }
@@ -1228,6 +1317,52 @@ private fun DrawerLyricsView(
                 color = TextSecondary,
                 fontSize = 13.sp
             )
+        }
+    }
+}
+
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun WordSyncedLyricLine(
+    line: com.opentunes.app.core.lyrics.LrcLine,
+    positionProvider: () -> Long
+) {
+    val activeStyle = remember {
+        TextStyle(
+            fontSize = 22.sp,
+            fontWeight = FontWeight.Bold,
+            lineHeight = 30.sp
+        )
+    }
+    FlowRow(
+        modifier = Modifier.fillMaxWidth(),
+        horizontalArrangement = Arrangement.spacedBy(6.dp),
+        verticalArrangement = Arrangement.spacedBy(2.dp)
+    ) {
+        line.words.forEach { word ->
+            val displayToken = word.text.trimEnd()
+            if (displayToken.isNotEmpty()) {
+                Box {
+                    Text(
+                        text = displayToken,
+                        style = activeStyle,
+                        color = Color.White.copy(alpha = 0.60f)
+                    )
+                    Text(
+                        text = displayToken,
+                        style = activeStyle,
+                        color = Color.White.copy(alpha = 0.96f),
+                        modifier = Modifier.drawWithContent {
+                            val progress = LrcParser.computeWordFillProgress(word, positionProvider())
+                            if (progress > 0.001f) {
+                                clipRect(right = size.width * progress.coerceIn(0f, 1f)) {
+                                    this@drawWithContent.drawContent()
+                                }
+                            }
+                        }
+                    )
+                }
+            }
         }
     }
 }

@@ -30,11 +30,8 @@ import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.CheckCircle
-import androidx.compose.material.icons.rounded.Close
-import androidx.compose.material.icons.rounded.DeleteSweep
 import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.Pause
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -57,7 +54,10 @@ import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.semantics.stateDescription
+import androidx.compose.ui.text.PlatformTextStyle
+import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -319,7 +319,6 @@ fun CompactDownloadWindow(
                             val pauseLabel = if (summary.isPaused) "Resume" else "Pause"
                             DownloadControlChip(
                                 label = pauseLabel,
-                                icon = if (summary.isPaused) Icons.Rounded.PlayArrow else Icons.Rounded.Pause,
                                 contentTint = TextPrimary,
                                 containerTint = Color(0xFF202838),
                                 borderColor = PanelBorderStrong,
@@ -336,7 +335,6 @@ fun CompactDownloadWindow(
                             val cancelInteraction = remember { MutableInteractionSource() }
                             DownloadControlChip(
                                 label = "Cancel",
-                                icon = Icons.Rounded.Close,
                                 contentTint = CrimsonAlert,
                                 containerTint = CrimsonAlert.copy(alpha = 0.14f),
                                 borderColor = CrimsonAlert.copy(alpha = 0.35f),
@@ -347,7 +345,6 @@ fun CompactDownloadWindow(
                             val clearInteraction = remember { MutableInteractionSource() }
                             DownloadControlChip(
                                 label = "Clear",
-                                icon = Icons.Rounded.DeleteSweep,
                                 contentTint = SignalEmerald,
                                 containerTint = SignalEmerald.copy(alpha = 0.14f),
                                 borderColor = SignalEmerald.copy(alpha = 0.38f),
@@ -365,7 +362,6 @@ fun CompactDownloadWindow(
 @Composable
 private fun DownloadControlChip(
     label: String,
-    icon: androidx.compose.ui.graphics.vector.ImageVector,
     contentTint: Color,
     containerTint: Color,
     borderColor: Color,
@@ -374,7 +370,7 @@ private fun DownloadControlChip(
 ) {
     DarkPanelSurface(
         modifier = Modifier
-            .defaultMinSize(minHeight = 48.dp)
+            .defaultMinSize(minWidth = 76.dp, minHeight = 48.dp)
             .bouncyPress(interactionSource, pressedScale = 0.94f)
             .clickable(
                 interactionSource = interactionSource,
@@ -387,22 +383,22 @@ private fun DownloadControlChip(
         tint = containerTint,
         borderColor = borderColor.takeIf { it.alpha > 0f } ?: PanelBorderSubtle
     ) {
-        Row(
-            modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp),
-            verticalAlignment = Alignment.CenterVertically,
-            horizontalArrangement = Arrangement.spacedBy(5.dp)
+        Box(
+            modifier = Modifier
+                .defaultMinSize(minWidth = 76.dp, minHeight = 48.dp)
+                .padding(horizontal = 16.dp),
+            contentAlignment = Alignment.Center
         ) {
-            Icon(
-                imageVector = icon,
-                contentDescription = null,
-                tint = contentTint,
-                modifier = Modifier.size(16.dp)
-            )
             Text(
                 text = label,
                 color = contentTint,
-                fontSize = 12.sp,
-                fontWeight = FontWeight.SemiBold,
+                style = TextStyle(
+                    fontSize = 13.sp,
+                    lineHeight = 14.sp,
+                    fontWeight = FontWeight.SemiBold,
+                    platformStyle = PlatformTextStyle(includeFontPadding = false)
+                ),
+                textAlign = TextAlign.Center,
                 maxLines = 1,
                 softWrap = false
             )

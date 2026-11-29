@@ -7,6 +7,7 @@ import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
 import androidx.compose.foundation.Image
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -79,6 +80,7 @@ import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.opentunes.app.R
 import com.opentunes.app.core.download.DownloadManager
 import com.opentunes.app.core.download.DownloadTaskSnapshot
@@ -643,10 +645,9 @@ private fun MostRepeatedShelfSection(
                 Column(
                     modifier = Modifier
                         .width(120.dp)
-                        .bouncyPress(interactionSource, pressedScale = 0.95f)
                         .clickable(
                             interactionSource = interactionSource,
-                            indication = null,
+                            indication = LocalIndication.current,
                             role = Role.Button,
                             onClickLabel = "Play ${track.title}",
                             onClick = { onTrackClick(track) }
@@ -664,8 +665,11 @@ private fun MostRepeatedShelfSection(
                             )
                     ) {
                         if (!coverModel.isNullOrBlank()) {
+                            val coverRequest = remember(coverModel, context) {
+                                ImageRequest.Builder(context).data(coverModel).size(320).build()
+                            }
                             AsyncImage(
-                                model = coverModel,
+                                model = coverRequest,
                                 contentDescription = track.title,
                                 modifier = Modifier.fillMaxSize(),
                                 contentScale = ContentScale.Crop

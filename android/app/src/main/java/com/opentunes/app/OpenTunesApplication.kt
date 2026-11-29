@@ -1,12 +1,20 @@
 package com.opentunes.app
 
 import android.app.Application
+import android.graphics.Bitmap
+import coil.ImageLoader
+import coil.ImageLoaderFactory
+import coil.disk.DiskCache
+import coil.memory.MemoryCache
 import com.opentunes.app.core.config.AppConfig
 import com.opentunes.app.core.download.DownloadManager
 import com.opentunes.app.core.library.LibraryRepository
+import com.opentunes.app.core.library.PlaylistOrderStore
+import com.opentunes.app.core.library.RecentlyPlayedManager
 import com.opentunes.app.core.youtube.YouTubeMusicExtractor
+import java.io.File
 
-class OpenTunesApplication : Application() {
+class OpenTunesApplication : Application(), ImageLoaderFactory {
     override fun onCreate() {
         super.onCreate()
         createNotificationChannels()
@@ -14,8 +22,27 @@ class OpenTunesApplication : Application() {
         DownloadManager.init(this)
         YouTubeMusicExtractor.init()
         LibraryRepository.init(this)
-        com.opentunes.app.core.library.RecentlyPlayedManager.init(this)
-        com.opentunes.app.core.library.PlaylistOrderStore.init(this)
+        RecentlyPlayedManager.init(this)
+        PlaylistOrderStore.init(this)
+    }
+
+    override fun newImageLoader(): ImageLoader {
+        return ImageLoader.Builder(this)
+            .memoryCache {
+                MemoryCache.Builder(this)
+                    .maxSizePercent(0.22)
+                    .build()
+            }
+            .diskCache {
+                DiskCache.Builder()
+                    .directory(File(cacheDir, "coil_image_cache"))
+                    .maxSizeBytes(96L * 1024L * 1024L)
+                    .build()
+            }
+            .bitmapConfig(Bitmap.Config.RGB_565)
+            .crossfade(140)
+            .respectCacheHeaders(false)
+            .build()
     }
 
     private fun createNotificationChannels() {

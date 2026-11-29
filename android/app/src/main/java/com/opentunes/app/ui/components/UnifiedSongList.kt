@@ -1,12 +1,6 @@
 package com.opentunes.app.ui.components
 
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.snap
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.scaleIn
-import androidx.compose.animation.scaleOut
-import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -40,8 +34,8 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.RectangleShape
 import androidx.compose.ui.graphics.Shape
-import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
@@ -52,17 +46,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.opentunes.app.core.models.TrackMetadata
 import com.opentunes.app.ui.theme.Glassmorphism
 import com.opentunes.app.ui.theme.HairlineDivider
 import com.opentunes.app.ui.theme.LocalOpenTunesAccent
-import com.opentunes.app.ui.theme.LocalReducedMotion
-import com.opentunes.app.ui.theme.OpenTunesMotion
 import com.opentunes.app.ui.theme.TabularSubtleStyle
 import com.opentunes.app.ui.theme.TextPrimary
 import com.opentunes.app.ui.theme.TextSecondary
 import com.opentunes.app.ui.theme.TextTertiary
-import com.opentunes.app.ui.theme.bouncyPress
 import java.util.Locale
 
 fun unifiedRowShape(index: Int, totalCount: Int): Shape {
@@ -100,8 +92,9 @@ fun UnifiedSongRow(
     trailingExtraContent: (@Composable () -> Unit)? = null
 ) {
     val accent = LocalOpenTunesAccent.current
-    val reducedMotion = LocalReducedMotion.current
+    val context = LocalContext.current
     val fontScale = LocalDensity.current.fontScale
+    val indication = LocalIndication.current
     val rowInteraction = remember { MutableInteractionSource() }
     val menuInteraction = remember { MutableInteractionSource() }
 
@@ -143,14 +136,12 @@ fun UnifiedSongRow(
         }
         .then(
             if (!isEditMode) {
-                Modifier
-                    .bouncyPress(rowInteraction, enabled = true, pressedScale = 0.985f)
-                    .clickable(
-                        interactionSource = rowInteraction,
-                        indication = null,
-                        role = Role.Button,
-                        onClick = onClick
-                    )
+                Modifier.clickable(
+                    interactionSource = rowInteraction,
+                    indication = indication,
+                    role = Role.Button,
+                    onClick = onClick
+                )
             } else {
                 Modifier
             }
@@ -177,8 +168,14 @@ fun UnifiedSongRow(
                 contentAlignment = Alignment.Center
             ) {
                 if (!track.coverUrl.isNullOrBlank()) {
+                    val coverRequest = remember(track.coverUrl, context) {
+                        ImageRequest.Builder(context)
+                            .data(track.coverUrl)
+                            .size(160)
+                            .build()
+                    }
                     AsyncImage(
-                        model = track.coverUrl,
+                        model = coverRequest,
                         contentDescription = "${track.title} artwork",
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop
@@ -255,54 +252,40 @@ fun UnifiedSongRow(
                 Spacer(modifier = Modifier.width(4.dp))
             }
 
-            AnimatedContent(
-                targetState = isEditMode,
-                transitionSpec = {
-                    if (reducedMotion) {
-                        fadeIn(snap()) togetherWith fadeOut(snap())
-                    } else {
-                        (scaleIn(OpenTunesMotion.SnappyTapSpring, initialScale = 0.8f) + fadeIn()) togetherWith
-                            (scaleOut(targetScale = 0.8f) + fadeOut())
-                    }
-                },
-                label = "TrailingRowControl"
-            ) { editing ->
-                if (editing) {
-                    Box(
-                        modifier = dragHandleModifier
-                            .size(48.dp)
-                            .clip(CircleShape),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.DragHandle,
-                            contentDescription = "Reorder ${track.title}",
-                            tint = TextSecondary,
-                            modifier = Modifier.size(22.dp)
-                        )
-                    }
-                } else {
-                    Box(
-                        modifier = Modifier
-                            .size(48.dp)
-                            .clip(CircleShape)
-                            .bouncyPress(menuInteraction, pressedScale = 0.88f)
-                            .clickable(
-                                interactionSource = menuInteraction,
-                                indication = null,
-                                role = Role.Button,
-                                onClickLabel = "Track options for ${track.title}",
-                                onClick = onMenuClick
-                            ),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Icon(
-                            imageVector = Icons.Rounded.MoreVert,
-                            contentDescription = "Options for ${track.title}",
-                            tint = TextSecondary,
-                            modifier = Modifier.size(20.dp)
-                        )
-                    }
+            if (isEditMode) {
+                Box(
+                    modifier = dragHandleModifier
+                        .size(48.dp)
+                        .clip(CircleShape),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.DragHandle,
+                        contentDescription = "Reorder ${track.title}",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(22.dp)
+                    )
+                }
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(48.dp)
+                        .clip(CircleShape)
+                        .clickable(
+                            interactionSource = menuInteraction,
+                            indication = indication,
+                            role = Role.Button,
+                            onClickLabel = "Track options for ${track.title}",
+                            onClick = onMenuClick
+                        ),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.MoreVert,
+                        contentDescription = "Options for ${track.title}",
+                        tint = TextSecondary,
+                        modifier = Modifier.size(20.dp)
+                    )
                 }
             }
         }

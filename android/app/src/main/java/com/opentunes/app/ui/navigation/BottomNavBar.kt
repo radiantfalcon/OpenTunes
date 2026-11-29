@@ -1,9 +1,9 @@
 package com.opentunes.app.ui.navigation
 
-import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.core.spring
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -56,7 +56,6 @@ import com.opentunes.app.ui.theme.LocalReducedMotion
 import com.opentunes.app.ui.theme.OpenTunesMotion
 import com.opentunes.app.ui.theme.TextPrimary
 import com.opentunes.app.ui.theme.TextSecondary
-import com.opentunes.app.ui.theme.bouncyPress
 
 enum class AppTab(val label: String, val icon: ImageVector) {
     DOWNLOAD("Download", Icons.Rounded.Download),
@@ -71,7 +70,7 @@ fun BottomNavBar(
     accentState: State<Color>? = null,
     modifier: Modifier = Modifier
 ) {
-    val accent = accentState?.value ?: LocalOpenTunesAccent.current
+    val accent = LocalOpenTunesAccent.current
     val reducedMotion = LocalReducedMotion.current
     val fontScale = LocalDensity.current.fontScale
     val capsuleHeight = if (fontScale > 1.25f) 64.dp + ((fontScale - 1.25f) * 18f).dp else 64.dp
@@ -90,8 +89,9 @@ fun BottomNavBar(
                 .height(capsuleHeight),
             shape = CircleShape,
             tint = accent,
+            tintState = accentState,
             elevated = false,
-            shadowElevation = 18.dp
+            shadowElevation = 20.dp
         ) {
             BoxWithConstraints(
                 modifier = Modifier
@@ -100,32 +100,32 @@ fun BottomNavBar(
             ) {
                 val tabs = AppTab.entries
                 val tabWidth = maxWidth / tabs.size
-                val animatedTabIndex by animateFloatAsState(
+                val tabAnimState = animateFloatAsState(
                     targetValue = currentTab.ordinal.toFloat(),
                     animationSpec = if (reducedMotion) snap() else spring(dampingRatio = 0.78f, stiffness = 400f),
                     label = "BottomNavPillPosition"
                 )
 
-                // GPU-composited sliding Liquid Glass active tab pill
+                // GPU-composited seamless optical active tab lens
                 Box(
                     modifier = Modifier
                         .width(tabWidth)
                         .fillMaxHeight()
                         .graphicsLayer {
-                            translationX = size.width * animatedTabIndex
+                            translationX = size.width * tabAnimState.value
                         }
                         .clip(CircleShape)
                         .background(
                             Brush.verticalGradient(
                                 listOf(
-                                    accent.copy(alpha = 0.30f),
+                                    accent.copy(alpha = 0.28f),
                                     accent.copy(alpha = 0.14f)
                                 )
                             )
                         )
                         .border(
                             width = 0.9.dp,
-                            brush = Glassmorphism.glowBorder(accent, alpha = 0.65f),
+                            brush = Glassmorphism.applePerimeterRim(tint = accent, elevated = true),
                             shape = CircleShape
                         )
                 )
@@ -136,18 +136,14 @@ fun BottomNavBar(
                         .selectableGroup(),
                     verticalAlignment = Alignment.CenterVertically
                 ) {
+                    val indication = LocalIndication.current
                     tabs.forEach { tab ->
                         val isSelected = currentTab == tab
                         val interactionSource = remember(tab) { MutableInteractionSource() }
-                        val iconScale by animateFloatAsState(
-                            targetValue = if (isSelected && !reducedMotion) 1.08f else 1f,
-                            animationSpec = OpenTunesMotion.SnappyTapSpring,
-                            label = "TabIconScale"
-                        )
-                        val contentTint by animateColorAsState(
-                            targetValue = if (isSelected) TextPrimary else TextSecondary,
-                            animationSpec = OpenTunesMotion.specOrSnap(reducedMotion, OpenTunesMotion.AmbientColorSpring),
-                            label = "TabContentTint"
+                        val selectionState = animateFloatAsState(
+                            targetValue = if (isSelected) 1f else 0f,
+                            animationSpec = if (reducedMotion) snap() else OpenTunesMotion.SnappyTapSpring,
+                            label = "TabSelectionFraction"
                         )
 
                         Column(
@@ -155,11 +151,10 @@ fun BottomNavBar(
                                 .weight(1f)
                                 .fillMaxHeight()
                                 .clip(CircleShape)
-                                .bouncyPress(interactionSource = interactionSource, pressedScale = 0.94f)
                                 .selectable(
                                     selected = isSelected,
                                     interactionSource = interactionSource,
-                                    indication = null,
+                                    indication = indication,
                                     role = Role.Tab,
                                     onClick = { onTabSelected(tab) }
                                 ),
@@ -169,18 +164,21 @@ fun BottomNavBar(
                             Icon(
                                 imageVector = tab.icon,
                                 contentDescription = null,
-                                tint = if (isSelected) accent else contentTint,
+                                tint = if (isSelected) accent else TextSecondary,
                                 modifier = Modifier
                                     .size(21.dp)
                                     .graphicsLayer {
-                                        scaleX = iconScale
-                                        scaleY = iconScale
+                                        if (!reducedMotion) {
+                                            val s = 1f + 0.08f * selectionState.value
+                                            scaleX = s
+                                            scaleY = s
+                                        }
                                     }
                             )
                             Spacer(modifier = Modifier.height(2.dp))
                             Text(
                                 text = tab.label,
-                                color = contentTint,
+                                color = if (isSelected) TextPrimary else TextSecondary,
                                 fontSize = 11.sp,
                                 fontWeight = if (isSelected) FontWeight.SemiBold else FontWeight.Medium,
                                 maxLines = 1,

@@ -1,6 +1,6 @@
 ---
 name: OpenTunes Liquid Glass Design System
-description: Optical Liquid Glass navigation and mini-player capsules, multi-stop atmospheric gradients, crisp non-glass content surfaces, and GPU-composited motion for native Android Compose.
+description: Apple-style Liquid Glass navigation and mini-player capsules (zero interior seam), adaptive 60-144Hz VSync motion engine, continuous atmospheric gradients, seamless blended player drawer, and word-synced left-to-right lyrics.
 colors:
   bg-canvas: "#05070B"
   bg-amoled: "#000000"
@@ -8,10 +8,10 @@ colors:
   ambient-fallback-secondary: "#0B2A2F"
   surface-elevated: "#161B26"
   surface-card: "#121722"
-  glass-surface-base: "#BA0F1624"
-  glass-surface-elevated: "#CC151E30"
-  glass-rim-highlight: "#70FFFFFF"
-  glass-rim-shadow: "#18FFFFFF"
+  glass-surface-base: "#A30E1524"
+  glass-surface-elevated: "#B5141D30"
+  glass-rim-highlight: "#88FFFFFF"
+  glass-rim-shadow: "#22FFFFFF"
   divider-hairline: "#16FFFFFF"
   accent-primary: "#8AB4F8"
   on-accent: "#071324"
@@ -95,30 +95,30 @@ components:
 
 Dial: ENERGY 2 / RHYTHM 2 / MOTION 3
 
-OpenTunes balances optical restraint with tactile responsiveness: **only the floating Bottom Navigation pill and floating Mini-Player pill use Liquid Glass**, paired with a deep multi-stop atmospheric background gradient tinted from active cover art. Every content surface (track lists, playlists, compact download panel, `⋮` action sheet, and player `Up Next` / `Lyrics` drawer) uses crisp, solid dark tonal surfaces with hairline borders so scrolling stays locked at 60/120fps and typography remains razor sharp.
+OpenTunes pairs refined **Apple-style Liquid Glass strictly on its two floating dock capsules** (`BottomNavBar` and `MiniPlayerBar`) with an adaptive 60-144Hz GPU motion engine, deep cached atmospheric gradients, seamless gradient-blended player drawers, and smooth word-synced karaoke-grade lyrics. Every non-chrome surface uses crisp matte dark elevation (`DarkPanelSurface`) without interior borders, fake blur, or decorative pill clutter.
 
-## Strict Liquid Glass Scope
+## Adaptive Refresh-Rate Engine (60Hz / 90Hz / 120Hz / 144Hz+)
 
-- **ALLOWED Liquid Glass surfaces (strictly 2):**
-  1. `BottomNavBar` capsule ([android/app/src/main/java/com/opentunes/app/ui/navigation/BottomNavBar.kt](android/app/src/main/java/com/opentunes/app/ui/navigation/BottomNavBar.kt))
-  2. `MiniPlayerBar` capsule ([android/app/src/main/java/com/opentunes/app/ui/player/MiniPlayerBar.kt](android/app/src/main/java/com/opentunes/app/ui/player/MiniPlayerBar.kt))
-- **OPTICAL UPGRADE ON THOSE TWO CAPSULES:** Calibrated deep obsidian tint composited with subtle vibrant primary wash, crisp hairline top-left specular rim, soft inner highlight reflection, and clean elevation depth without flat muddy grey opacity.
-- **PROHIBITED ELSEWHERE:** Zero blur or Liquid Glass surfaces on `TrackActionSheet` (`⋮`), search bars, playlist cards, compact download window, Speed Dial tiles, Feedback pills, settings cards, or list rows. All non-chrome surfaces use opaque/tinted `DarkCard` (`#121722`) or `ElevatedSurface` (`#161B26`).
+- **Display Mode Discovery & Selection:** `DisplayRefreshController` reads `display.supportedModes` matching the active resolution and explicitly selects the highest supported refresh rate via `window.attributes.preferredDisplayModeId`, updating dynamically through `DisplayManager.DisplayListener`.
+- **Delta-Normalized (`dt`) Motion & Clocks:** `RefreshRateMath` clamps VSync elapsed nanosecond deltas safely per refresh rate and drives `PlaybackClockAnchor` interpolation on Android's `Choreographer` / `withFrameNanos` loop so sweeps, swipes, and springs pace smoothly across 60Hz, 90Hz, 120Hz, and 144Hz panels.
+- **Startup & Scroll Hygiene:** Async JSON index hydration (`LibraryRepository`, `RecentlyPlayedManager`, `PlaylistOrderStore`), tuned Coil thumbnail sizing (`ImageLoaderFactory`), and `drawWithCache` gradient shaders eliminate cold-launch and scroll frame drops.
 
-## Colors & Dynamic Atmospheric Gradients
+## Apple-Style Liquid Glass Scope & Optics
 
-- **Atmospheric Palette Extraction:** Cover art is quantized off the main thread in [android/app/src/main/java/com/opentunes/app/ui/theme/AmbientColorMath.kt](android/app/src/main/java/com/opentunes/app/ui/theme/AmbientColorMath.kt) into rich primary, harmonious mid-tone secondary, deep tertiary shadow wash, and high-contrast foreground accent, clamped to WCAG relative luminance bounds (`Y <= 0.032` backdrop, accent contrast `>= 4.6:1`).
-- **Seamless Gradient Compositing:** Layered radial glows plus smooth 6-stop vertical transition into `#05070B` / `#000000` canvas base without color banding, cross-faded inside draw phases so trees never recompose on palette ticks.
+- **Strictly Allowed Surfaces (ONLY TWO):**
+  1. **Floating Pill Bottom Navigation Bar (`BottomNavBar`)**
+  2. **Floating Pill Mini-Player (`MiniPlayerBar`)**
+- **Optical Recipe (Zero Interior Seam):**
+  - Clean translucent vibrancy gradient (`#A30E1524`..`#B5141D30`) blended with active ambient accent light so underlying cover art and canvas gradients refract richly through the capsule.
+  - Full-capsule smooth vertical gloss wash across `0.0f..1.0f` height — **zero intermediate split rectangles or interior horizontal seams**.
+  - **Perimeter-only** optical contour stroke (`100%` of outer capsule contour) catching crisp specular light on the top edge and subtle bounce light on the bottom edge, paired with soft elevation shadows (`20.dp`).
 
-## Performance & GPU-Composited Motion
+## Compact Download Controls & Speed Dial Ergonomics
 
-- Route color tokens and motion specs through [android/app/src/main/java/com/opentunes/app/ui/theme/](android/app/src/main/java/com/opentunes/app/ui/theme/).
-- Animate strictly with GPU `graphicsLayer` properties (`translationX`, `translationY`, `scaleX`, `scaleY`, `alpha`) on high-frequency ticks and scroll paths (`LivingEqualizer`, `BottomNavBar` active pill, drag-and-drop row lift, cover swipe).
-- Isolate high-frequency playback timer reads (`MusicPlayerManager.currentPosition`) to leaf scrubber, mini progress bar, and live synced lyric views.
+- **Download Window & Notification Stability:** Centered single-word/concise action pills (`Pause`/`Resume`, `Cancel`, plain `Clear` with zero icon offset) aligned via `PlatformTextStyle(includeFontPadding = false)`; OS notification pinned to persistent ID `1001` driven by `DownloadNotificationCoordinator` (`650ms` throttle + sticky active song).
+- **Speed Dial Discipline:** Maximum **3 pages** (`<= 27` tiles). Top-left previously played playlists render pure unboxed arrow indicators opening the playlist directly without auto-playing; song tiles have clean edge-to-edge artwork with zero play icon overlay; slot 9 hosts the Random Dice mix tile.
 
-## Surface & Feature Architecture
+## Seamless Blended Player Drawer & Word-Synced Lyrics
 
-- **Compact Downloading Window:** `Currently Downloading` / `Finished Downloading` status header, stabilized active track title (no per-worker thrash), EMA/aggregate live speed (`tabular-nums`), overall progress bar (`100%` on completion), `Pause`/`Resume` and `Cancel` controls while running, and `Clear` on finish. Supports 1–5 concurrent workers dynamically.
-- **Speed Dial & Most Repeated (Home):** Headerless 3-column paged squircle grid featuring recently played playlists top-left (each with a bottom-right open-playlist arrow), played/recommended songs, and a Random Dice quick-mix tile bottom-right; paired with a horizontal **Most Repeated** shelf (`repeatCount >= 2`).
-- **Library & Edit Reorder:** Blended icon-only Shuffle tint (no circular background blob), matching blended Pencil (`Edit`) -> Check (`Done`) button, direct drag-and-drop handles (no up/down arrows), and persistent playlist order storage.
-- **Expanded Player & YT-Music Drawer:** Double-tap left/right cover art `-10s` / `+10s` seek, smooth horizontal cover slide under Shuffle-safe playback history, collapsed bottom sheet handle (`UP NEXT` / `LYRICS` tabs, no track count badge) opening via swipe-up or tapping Lyrics (never replacing cover art), with live `.lrc` line highlighting and tap-to-seek.
+- **Blended Continuous Canvas:** `FullScreenPlayer`'s scroll-up `Up Next` / `Lyrics` view sits seamlessly over the expanded atmospheric gradient canvas (no bordered/opaque card box), masked gently with a soft vertical top fade beneath the docked track header and `UP NEXT | LYRICS` tabs.
+- **Word-by-Word Left-to-Right Lyrics:** Supports Enhanced LRC inline `<mm:ss.xx>` timestamps and weighted syllable/punctuation interpolation for standard `.lrc` files. A VSync-synchronized interpolated clock sweeps a horizontal linear gradient smoothly left-to-right across the active word while keeping past words subtly lit and upcoming lines softly dimmed.

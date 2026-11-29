@@ -3,6 +3,7 @@ package com.opentunes.app.ui.download
 import androidx.compose.animation.core.animateDpAsState
 import androidx.compose.animation.core.snap
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -35,7 +36,6 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -62,6 +62,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.opentunes.app.core.config.AppConfig
 import com.opentunes.app.core.library.LibraryRepository
 import com.opentunes.app.core.library.PlaylistOrderStore
@@ -82,15 +83,15 @@ import com.opentunes.app.ui.theme.bouncyPress
 import kotlinx.coroutines.launch
 import java.io.File
 
+private data class SpeedDialPlaylistModel(
+    val name: String,
+    val tracks: List<TrackMetadata>,
+    val coverUrls: List<String>
+)
+
 private sealed interface SpeedDialTileItem {
-    data class Playlist(
-        val name: String,
-        val tracks: List<TrackMetadata>,
-        val coverUrls: List<String>
-    ) : SpeedDialTileItem
-
+    data class Playlist(val data: SpeedDialPlaylistModel) : SpeedDialTileItem
     data class Track(val track: TrackMetadata) : SpeedDialTileItem
-
     data object RandomDice : SpeedDialTileItem
 }
 
@@ -149,25 +150,26 @@ fun SpeedDialSection(
         }.filterValues { it.isNotEmpty() }
     }
 
-    val playedPlaylistTiles = remember(recentPlaylists, playlistGroups) {
-        recentPlaylists.mapNotNull { entry ->
-            val tracks = playlistGroups.entries
+    val playedPlaylistModels = remember(recentPlaylists, playlistGroups) {
+        val result = linkedMapOf<String, SpeedDialPlaylistModel>()
+        for (entry in recentPlaylists) {
+            val matched = playlistGroups.entries
                 .firstOrNull { it.key.equals(entry.name, ignoreCase = true) }
-                ?.let { pair -> pair.key to pair.value }
-                ?: return@mapNotNull null
-            val covers = (listOfNotNull(entry.coverUrl) + tracks.second.mapNotNull { it.coverUrl })
+                ?: continue
+            val covers = (listOfNotNull(entry.coverUrl) + matched.value.mapNotNull { it.coverUrl })
                 .filter { it.isNotBlank() }
                 .distinct()
                 .take(4)
-            SpeedDialTileItem.Playlist(
-                name = tracks.first,
-                tracks = tracks.second,
+            result[matched.key] = SpeedDialPlaylistModel(
+                name = matched.key,
+                tracks = matched.value,
                 coverUrls = covers
             )
         }
+        result
     }
 
-    val speedDialTracks = remember(recentTracks, downloadedTracks) {
+    val speedDialTracksMap = remember(recentTracks, downloadedTracks) {
         val recommended = RecommendationManager.getRecommendedTracks(downloadedTracks, limit = 26)
         val combined = LinkedHashMap<String, TrackMetadata>()
         (recentTracks + recommended + downloadedTracks).forEach { raw ->
@@ -176,27 +178,29 @@ fun SpeedDialSection(
                 combined[key] = resolveCover(raw)
             }
         }
-        combined.values.take(26).toList()
+        combined
     }
 
-    val allTiles = remember(playedPlaylistTiles, speedDialTracks) {
-        val baseTiles = mutableListOf<SpeedDialTileItem>().apply {
-            addAll(playedPlaylistTiles)
-            speedDialTracks.forEach { add(SpeedDialTileItem.Track(it)) }
-        }
-        if (baseTiles.isEmpty()) {
-            emptyList()
-        } else {
-            // Place Random Dice in the bottom-right slot (9th position) of Page 1,
-            // or at the trailing slot when fewer than 8 tiles exist.
-            val pageOneHead = baseTiles.take(8)
-            val tail = baseTiles.drop(8)
-            pageOneHead + SpeedDialTileItem.RandomDice + tail
-        }
+    val speedDialTracks = remember(speedDialTracksMap) {
+        speedDialTracksMap.values.take(26).toList()
     }
 
-    val pages = remember(allTiles) {
-        allTiles.chunked(9)
+    val pages = remember(playedPlaylistModels, speedDialTracksMap) {
+        val plannedSlots = SpeedDialPlanner.buildPagedTiles(
+            playlistNames = playedPlaylistModels.keys.toList(),
+            trackKeys = speedDialTracksMap.keys.toList(),
+            maxPages = 3,
+            pageSize = 9
+        )
+        plannedSlots.map { pageSlots ->
+            pageSlots.mapNotNull { slot ->
+                when (slot) {
+                    is SpeedDialSlot.Playlist -> playedPlaylistModels[slot.name]?.let { SpeedDialTileItem.Playlist(it) }
+                    is SpeedDialSlot.Track -> speedDialTracksMap[slot.key]?.let { SpeedDialTileItem.Track(it) }
+                    SpeedDialSlot.RandomDice -> SpeedDialTileItem.RandomDice
+                }
+            }
+        }
     }
 
     Column(
@@ -315,27 +319,18 @@ fun SpeedDialSection(
                         rowTiles.forEach { tile ->
                             when (tile) {
                                 is SpeedDialTileItem.Playlist -> {
+                                    val model = tile.data
                                     val isPlaylistCurrent = currentPlaying?.let { cur ->
-                                        tile.tracks.any { t -> t.sourceUrl != null && t.sourceUrl == cur.sourceUrl }
+                                        model.tracks.any { t -> t.sourceUrl != null && t.sourceUrl == cur.sourceUrl }
                                     } ?: false
 
                                     SpeedDialPlaylistTile(
-                                        playlist = tile,
+                                        playlist = model,
                                         isCurrentPlaying = isPlaylistCurrent,
                                         isPlaying = isPlaying && isPlaylistCurrent,
                                         accent = accent,
                                         fontScale = fontScale,
-                                        onPlayPlaylist = {
-                                            if (tile.tracks.isNotEmpty()) {
-                                                MusicPlayerManager.playTrack(
-                                                    context = context,
-                                                    track = tile.tracks.first(),
-                                                    fullPlaylist = tile.tracks,
-                                                    playlistKey = tile.name
-                                                )
-                                            }
-                                        },
-                                        onOpenPlaylist = { onOpenPlaylist(tile.name) },
+                                        onOpenPlaylist = { onOpenPlaylist(model.name) },
                                         modifier = Modifier.weight(1f)
                                     )
                                 }
@@ -464,17 +459,16 @@ fun SpeedDialSection(
 
 @Composable
 private fun SpeedDialPlaylistTile(
-    playlist: SpeedDialTileItem.Playlist,
+    playlist: SpeedDialPlaylistModel,
     isCurrentPlaying: Boolean,
     isPlaying: Boolean,
     accent: Color,
     fontScale: Float,
-    onPlayPlaylist: () -> Unit,
     onOpenPlaylist: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val tileInteraction = remember { MutableInteractionSource() }
-    val arrowInteraction = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(18.dp)
 
     Box(
@@ -491,35 +485,38 @@ private fun SpeedDialPlaylistTile(
                 },
                 shape = shape
             )
-            .bouncyPress(tileInteraction, pressedScale = 0.94f)
             .clickable(
                 interactionSource = tileInteraction,
-                indication = null,
+                indication = LocalIndication.current,
                 role = Role.Button,
-                onClickLabel = "Play ${playlist.name} playlist",
-                onClick = onPlayPlaylist
+                onClickLabel = "Open ${playlist.name} playlist",
+                onClick = onOpenPlaylist
             )
-            .semantics {
-                customActions = listOf(
-                    CustomAccessibilityAction("Open ${playlist.name} playlist") {
-                        onOpenPlaylist()
-                        true
-                    }
-                )
-            }
     ) {
         when {
             playlist.coverUrls.size >= 4 -> {
+                val req0 = remember(playlist.coverUrls[0], context) {
+                    ImageRequest.Builder(context).data(playlist.coverUrls[0]).size(180).build()
+                }
+                val req1 = remember(playlist.coverUrls[1], context) {
+                    ImageRequest.Builder(context).data(playlist.coverUrls[1]).size(180).build()
+                }
+                val req2 = remember(playlist.coverUrls[2], context) {
+                    ImageRequest.Builder(context).data(playlist.coverUrls[2]).size(180).build()
+                }
+                val req3 = remember(playlist.coverUrls[3], context) {
+                    ImageRequest.Builder(context).data(playlist.coverUrls[3]).size(180).build()
+                }
                 Column(modifier = Modifier.fillMaxSize()) {
                     Row(modifier = Modifier.weight(1f)) {
                         AsyncImage(
-                            model = playlist.coverUrls[0],
-                            contentDescription = playlist.name,
+                            model = req0,
+                            contentDescription = null,
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                             contentScale = ContentScale.Crop
                         )
                         AsyncImage(
-                            model = playlist.coverUrls[1],
+                            model = req1,
                             contentDescription = null,
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                             contentScale = ContentScale.Crop
@@ -527,13 +524,13 @@ private fun SpeedDialPlaylistTile(
                     }
                     Row(modifier = Modifier.weight(1f)) {
                         AsyncImage(
-                            model = playlist.coverUrls[2],
+                            model = req2,
                             contentDescription = null,
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                             contentScale = ContentScale.Crop
                         )
                         AsyncImage(
-                            model = playlist.coverUrls[3],
+                            model = req3,
                             contentDescription = null,
                             modifier = Modifier.weight(1f).fillMaxHeight(),
                             contentScale = ContentScale.Crop
@@ -542,9 +539,13 @@ private fun SpeedDialPlaylistTile(
                 }
             }
             playlist.coverUrls.isNotEmpty() -> {
+                val singleCover = playlist.coverUrls.first()
+                val singleReq = remember(singleCover, context) {
+                    ImageRequest.Builder(context).data(singleCover).size(320).build()
+                }
                 AsyncImage(
-                    model = playlist.coverUrls.first(),
-                    contentDescription = playlist.name,
+                    model = singleReq,
+                    contentDescription = null,
                     modifier = Modifier.fillMaxSize(),
                     contentScale = ContentScale.Crop
                 )
@@ -566,104 +567,65 @@ private fun SpeedDialPlaylistTile(
             }
         }
 
-        // Bottom atmospheric scrim
+        // Bottom atmospheric scrim keeping playlist label and unboxed arrow high-contrast
         Box(
             modifier = Modifier
                 .align(Alignment.BottomCenter)
                 .fillMaxWidth()
-                .fillMaxHeight(0.62f)
+                .fillMaxHeight(0.64f)
                 .background(
                     Brush.verticalGradient(
                         listOf(
                             Color.Transparent,
                             Color(0xBD06080D),
-                            Color(0xF005070B)
+                            Color(0xF205070B)
                         )
                     )
                 )
         )
 
-        // Top-left playlist indicator pill
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopStart)
-                .padding(7.dp)
-                .clip(CircleShape)
-                .background(Color(0xCC0A0F18))
-                .border(0.7.dp, Color.White.copy(alpha = 0.28f), CircleShape)
-                .padding(horizontal = 6.dp, vertical = 3.dp)
-        ) {
-            Icon(
-                imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
-                contentDescription = "Playlist",
-                tint = accent,
-                modifier = Modifier.size(13.dp)
-            )
-        }
-
         if (isCurrentPlaying) {
             Box(
                 modifier = Modifier
                     .align(Alignment.TopEnd)
-                    .padding(7.dp)
-                    .size(24.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xDD0A111D))
-                    .border(0.7.dp, accent.copy(alpha = 0.75f), CircleShape),
-                contentAlignment = Alignment.Center
+                    .padding(9.dp)
             ) {
                 LivingEqualizer(
                     isPlaying = isPlaying,
                     color = accent,
-                    barWidth = 2.dp,
-                    maxHeight = 11.dp
+                    barWidth = 2.2.dp,
+                    maxHeight = 12.dp
                 )
             }
         }
 
-        // Bottom title + direct open-playlist arrow button (48dp touch area)
-        Text(
-            text = playlist.name,
-            color = if (isCurrentPlaying) accent else TextPrimary,
-            fontSize = 12.sp,
-            fontWeight = FontWeight.SemiBold,
-            maxLines = if (fontScale >= 1.5f) 2 else 1,
-            overflow = TextOverflow.Ellipsis,
+        // Playlist title + backgroundless crisp arrow glyph on playlists only
+        Row(
             modifier = Modifier
-                .align(Alignment.BottomStart)
-                .padding(start = 9.dp, end = 36.dp, bottom = 8.dp)
-        )
-
-        Box(
-            modifier = Modifier
-                .align(Alignment.BottomEnd)
-                .size(48.dp)
-                .bouncyPress(arrowInteraction, pressedScale = 0.86f)
-                .clickable(
-                    interactionSource = arrowInteraction,
-                    indication = null,
-                    role = Role.Button,
-                    onClickLabel = "Open ${playlist.name} playlist",
-                    onClick = onOpenPlaylist
-                )
-                .padding(6.dp),
-            contentAlignment = Alignment.BottomEnd
+                .align(Alignment.BottomCenter)
+                .fillMaxWidth()
+                .padding(horizontal = 9.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Box(
+            Text(
+                text = playlist.name,
+                color = if (isCurrentPlaying) accent else TextPrimary,
+                fontSize = 12.sp,
+                fontWeight = FontWeight.SemiBold,
+                maxLines = if (fontScale >= 1.5f) 2 else 1,
+                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier
-                    .size(24.dp)
-                    .clip(CircleShape)
-                    .background(Color(0xDB0B101A))
-                    .border(0.75.dp, Color.White.copy(alpha = 0.36f), CircleShape),
-                contentAlignment = Alignment.Center
-            ) {
-                Icon(
-                    imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
-                    contentDescription = "Open playlist",
-                    tint = TextPrimary,
-                    modifier = Modifier.size(13.dp)
-                )
-            }
+                    .weight(1f)
+                    .padding(end = 4.dp)
+            )
+
+            Icon(
+                imageVector = Icons.AutoMirrored.Rounded.ArrowForward,
+                contentDescription = null,
+                tint = TextPrimary,
+                modifier = Modifier.size(16.dp)
+            )
         }
     }
 }
@@ -680,6 +642,7 @@ private fun SpeedDialTrackTile(
     onLongClick: () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val interactionSource = remember { MutableInteractionSource() }
     val shape = RoundedCornerShape(18.dp)
 
@@ -697,10 +660,9 @@ private fun SpeedDialTrackTile(
                 },
                 shape = shape
             )
-            .bouncyPress(interactionSource, pressedScale = 0.94f)
             .combinedClickable(
                 interactionSource = interactionSource,
-                indication = null,
+                indication = LocalIndication.current,
                 role = Role.Button,
                 onClickLabel = "Play ${track.title}",
                 onLongClickLabel = "Options for ${track.title}",
@@ -709,8 +671,14 @@ private fun SpeedDialTrackTile(
             )
     ) {
         if (!track.coverUrl.isNullOrBlank()) {
+            val coverRequest = remember(track.coverUrl, context) {
+                ImageRequest.Builder(context)
+                    .data(track.coverUrl)
+                    .size(320)
+                    .build()
+            }
             AsyncImage(
-                model = track.coverUrl,
+                model = coverRequest,
                 contentDescription = "${track.title} by ${track.primaryArtist}",
                 modifier = Modifier.fillMaxSize(),
                 contentScale = ContentScale.Crop
@@ -752,35 +720,17 @@ private fun SpeedDialTrackTile(
                 )
         )
 
-        Box(
-            modifier = Modifier
-                .align(Alignment.TopEnd)
-                .padding(7.dp)
-                .size(26.dp)
-                .clip(CircleShape)
-                .background(
-                    if (isCurrentPlaying) Color(0xDD0A111D) else Color(0xB8080B12)
-                )
-                .border(
-                    width = 0.7.dp,
-                    color = if (isCurrentPlaying) accent.copy(alpha = 0.75f) else Color.White.copy(alpha = 0.34f),
-                    shape = CircleShape
-                ),
-            contentAlignment = Alignment.Center
-        ) {
-            if (isCurrentPlaying) {
+        if (isCurrentPlaying) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .padding(9.dp)
+            ) {
                 LivingEqualizer(
                     isPlaying = isPlaying,
                     color = accent,
                     barWidth = 2.2.dp,
                     maxHeight = 12.dp
-                )
-            } else {
-                Icon(
-                    imageVector = Icons.Rounded.PlayArrow,
-                    contentDescription = null,
-                    tint = TextPrimary,
-                    modifier = Modifier.size(15.dp)
                 )
             }
         }
@@ -827,10 +777,9 @@ private fun SpeedDialDiceTile(
                 brush = Glassmorphism.glowBorder(accent, 0.58f),
                 shape = shape
             )
-            .bouncyPress(interactionSource, pressedScale = 0.93f)
             .clickable(
                 interactionSource = interactionSource,
-                indication = null,
+                indication = LocalIndication.current,
                 role = Role.Button,
                 onClickLabel = "Play random mix",
                 onClick = onClick

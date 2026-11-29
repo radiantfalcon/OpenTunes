@@ -32,6 +32,14 @@ enum class RepeatMode {
     OFF, ALL, ONE
 }
 
+data class PlaybackClockAnchor(
+    val positionMs: Long = 0L,
+    val elapsedRealtimeNanos: Long = 0L,
+    val isPlaying: Boolean = false,
+    val playbackSpeed: Float = 1.0f,
+    val durationMs: Long = 0L
+)
+
 @UnstableApi
 private class DeterministicShuffleOrder(private val order: IntArray) : ShuffleOrder {
     private val indexInOrder = IntArray(order.size) { 0 }.also { map ->
@@ -98,6 +106,9 @@ object MusicPlayerManager {
     private val _duration = MutableStateFlow(0L)
     val duration = _duration.asStateFlow()
 
+    private val _clockAnchor = MutableStateFlow(PlaybackClockAnchor())
+    val clockAnchor = _clockAnchor.asStateFlow()
+
     private val _isShuffle = MutableStateFlow(false)
     val isShuffle = _isShuffle.asStateFlow()
 
@@ -134,13 +145,24 @@ object MusicPlayerManager {
         exoPlayer.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(playing: Boolean) {
                 _isPlaying.value = playing
+                emitClockAnchor(exoPlayer, overridePlaying = playing)
                 if (playing) startProgressTracking() else stopProgressTracking()
             }
 
             override fun onPlaybackStateChanged(playbackState: Int) {
                 if (playbackState == Player.STATE_READY) {
                     _duration.value = exoPlayer.duration.coerceAtLeast(0L)
+                    emitClockAnchor(exoPlayer)
                 }
+            }
+
+            override fun onPositionDiscontinuity(
+                oldPosition: Player.PositionInfo,
+                newPosition: Player.PositionInfo,
+                reason: Int
+            ) {
+                _currentPosition.value = newPosition.positionMs.coerceAtLeast(0L)
+                emitClockAnchor(exoPlayer, overridePosMs = newPosition.positionMs.coerceAtLeast(0L))
             }
 
             override fun onShuffleModeEnabledChanged(shuffleModeEnabled: Boolean) {
@@ -164,6 +186,7 @@ object MusicPlayerManager {
                     _currentTrack.value = t
                     _duration.value = exoPlayer.duration.coerceAtLeast(0L)
                     _currentPosition.value = 0L
+                    emitClockAnchor(exoPlayer, overridePosMs = 0L)
 
                     if (_isShuffle.value && !suppressAutoTransitionSync) {
                         shuffleSession = shuffleSession?.onSelectQueueIndexManually(currentIdx)
@@ -554,6 +577,13 @@ object MusicPlayerManager {
         val clamped = if (dur > 0L) positionMs.coerceIn(0L, dur) else positionMs.coerceAtLeast(0L)
         player?.seekTo(clamped)
         _currentPosition.value = clamped
+        _clockAnchor.value = PlaybackClockAnchor(
+            positionMs = clamped,
+            elapsedRealtimeNanos = android.os.SystemClock.elapsedRealtimeNanos(),
+            isPlaying = _isPlaying.value,
+            playbackSpeed = player?.playbackParameters?.speed ?: 1.0f,
+            durationMs = dur
+        )
     }
 
     fun seekBy(deltaMs: Long) {
@@ -672,15 +702,36 @@ object MusicPlayerManager {
         }
     }
 
+    private fun emitClockAnchor(
+        exo: ExoPlayer,
+        overridePosMs: Long? = null,
+        overridePlaying: Boolean? = null
+    ) {
+        val pos = overridePosMs ?: exo.currentPosition.coerceAtLeast(0L)
+        val dur = exo.duration.coerceAtLeast(0L)
+        val playing = overridePlaying ?: exo.isPlaying
+        val speed = exo.playbackParameters.speed.coerceIn(0.25f, 3.0f)
+        _clockAnchor.value = PlaybackClockAnchor(
+            positionMs = pos,
+            elapsedRealtimeNanos = android.os.SystemClock.elapsedRealtimeNanos(),
+            isPlaying = playing,
+            playbackSpeed = speed,
+            durationMs = dur
+        )
+    }
+
     private fun startProgressTracking() {
         stopProgressTracking()
         progressJob = scope.launch {
             while (isActive) {
                 player?.let {
-                    _currentPosition.value = it.currentPosition.coerceAtLeast(0L)
-                    _duration.value = it.duration.coerceAtLeast(0L)
+                    val pos = it.currentPosition.coerceAtLeast(0L)
+                    val dur = it.duration.coerceAtLeast(0L)
+                    _currentPosition.value = pos
+                    _duration.value = dur
+                    emitClockAnchor(it, overridePosMs = pos)
                 }
-                delay(200)
+                delay(250)
             }
         }
     }

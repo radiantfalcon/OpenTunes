@@ -31,11 +31,11 @@ fun SplashScreen(onSplashFinished: () -> Unit) {
 
     LaunchedEffect(Unit) {
         if (!reducedMotion) {
-            delay(360)
-            scale.animateTo(1.03f, tween(180, easing = FastOutSlowInEasing))
-            alpha.animateTo(0f, tween(180, easing = FastOutSlowInEasing))
+            delay(220)
+            scale.animateTo(1.02f, tween(140, easing = FastOutSlowInEasing))
+            alpha.animateTo(0f, tween(140, easing = FastOutSlowInEasing))
         } else {
-            delay(180)
+            delay(120)
         }
         onSplashFinished()
     }

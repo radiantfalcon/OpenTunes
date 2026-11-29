@@ -3,12 +3,17 @@ package com.opentunes.app.core.library
 import android.content.Context
 import android.content.SharedPreferences
 import com.opentunes.app.core.models.TrackMetadata
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.launch
 import org.json.JSONArray
 import org.json.JSONObject
 
 object PlaylistOrderStore {
+    private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private const val PREFS_NAME = "opentunes_playlist_orders"
     private const val KEY_ORDERS = "playlist_orders_json"
     private const val KEY_EXCLUDED = "playlist_excluded_json"
@@ -16,13 +21,17 @@ object PlaylistOrderStore {
     private var prefs: SharedPreferences? = null
     private val orderMap = mutableMapOf<String, List<String>>()
     private val excludedMap = mutableMapOf<String, MutableSet<String>>()
+    @Volatile
+    private var loaded = false
 
     private val _revision = MutableStateFlow(0)
     val revision = _revision.asStateFlow()
 
     fun init(context: Context) {
         prefs = context.applicationContext.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        load()
+        scope.launch {
+            load()
+        }
     }
 
     @Synchronized
@@ -34,6 +43,7 @@ object PlaylistOrderStore {
 
     @Synchronized
     fun saveOrder(playlistKey: String, orderedTracks: List<TrackMetadata>) {
+        if (!loaded) load()
         orderMap[playlistKey] = orderedTracks.map { PlaylistOrderLogic.trackIdentityKey(it) }
         persistOrders()
         _revision.value += 1
@@ -41,6 +51,7 @@ object PlaylistOrderStore {
 
     @Synchronized
     fun excludeFromPlaylist(playlistKey: String, track: TrackMetadata) {
+        if (!loaded) load()
         val key = PlaylistOrderLogic.trackIdentityKey(track)
         excludedMap.getOrPut(playlistKey) { mutableSetOf() }.add(key)
         orderMap[playlistKey]?.let { currentOrder ->
@@ -53,6 +64,7 @@ object PlaylistOrderStore {
 
     @Synchronized
     fun removeFromPlaylistOrder(playlistKey: String, oldPath: String) {
+        if (!loaded) load()
         val current = orderMap[playlistKey] ?: return
         val updated = current.filterNot { it == oldPath }
         if (updated.size != current.size) {
@@ -64,6 +76,7 @@ object PlaylistOrderStore {
 
     @Synchronized
     fun removeGlobally(track: TrackMetadata) {
+        if (!loaded) load()
         val key = PlaylistOrderLogic.trackIdentityKey(track)
         var changed = false
         orderMap.keys.toList().forEach { playlist ->
@@ -86,6 +99,8 @@ object PlaylistOrderStore {
 
     @Synchronized
     private fun load() {
+        if (loaded) return
+        loaded = true
         val p = prefs ?: return
         orderMap.clear()
         excludedMap.clear()

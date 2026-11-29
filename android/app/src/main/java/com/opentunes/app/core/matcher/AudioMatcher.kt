@@ -85,12 +85,7 @@ object AudioMatcher {
             }
         }
 
-        val sorted = candidates.entries.sortedByDescending { it.value }.take(limit).map { it.key }
-        if (sorted.isNotEmpty()) {
-            track.youtubeUrl = sorted.first()
-            track.youtubeId = YouTubeMusicExtractor.parseVideoId(sorted.first())
-        }
-        sorted
+        candidates.entries.sortedByDescending { it.value }.take(limit).map { it.key }
     }
 
     suspend fun getBroadFallbackCandidates(track: TrackMetadata, limit: Int = 4): List<String> = withContext(Dispatchers.IO) {

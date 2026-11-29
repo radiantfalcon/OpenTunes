@@ -174,23 +174,25 @@ fun Modifier.dragHandlePointerInput(
     totalCount: Int,
     dragState: PlaylistDragReorderState,
     enabled: Boolean
-): Modifier = composed {
-    val currentTrackIndex by rememberUpdatedState(trackIndex)
-    val currentTotalCount by rememberUpdatedState(totalCount)
-    val currentDragState by rememberUpdatedState(dragState)
+): Modifier {
+    if (!enabled) return this
+    return composed {
+        val currentTrackIndex by rememberUpdatedState(trackIndex)
+        val currentTotalCount by rememberUpdatedState(totalCount)
+        val currentDragState by rememberUpdatedState(dragState)
 
-    pointerInput(enabled, trackKey) {
-        if (!enabled) return@pointerInput
-        detectDragGestures(
-            onDragStart = {
-                currentDragState.startDrag(currentTrackIndex, trackKey, currentTotalCount)
-            },
-            onDrag = { change, dragAmount ->
-                change.consume()
-                currentDragState.onDrag(dragAmount.y, currentTotalCount)
-            },
-            onDragEnd = { currentDragState.stopDrag() },
-            onDragCancel = { currentDragState.stopDrag() }
-        )
+        pointerInput(trackKey) {
+            detectDragGestures(
+                onDragStart = {
+                    currentDragState.startDrag(currentTrackIndex, trackKey, currentTotalCount)
+                },
+                onDrag = { change, dragAmount ->
+                    change.consume()
+                    currentDragState.onDrag(dragAmount.y, currentTotalCount)
+                },
+                onDragEnd = { currentDragState.stopDrag() },
+                onDragCancel = { currentDragState.stopDrag() }
+            )
+        }
     }
 }

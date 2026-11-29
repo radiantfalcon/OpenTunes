@@ -1,5 +1,7 @@
 package com.opentunes.app.core.models
 
+import androidx.compose.runtime.Immutable
+import androidx.compose.runtime.Stable
 import kotlinx.coroutines.flow.MutableStateFlow
 import java.io.File
 
@@ -16,6 +18,7 @@ enum class TrackStatus(val displayName: String) {
     FAILED("Failed")
 }
 
+@Stable
 data class TrackMetadata(
     val title: String,
     val artists: List<String> = emptyList(),
@@ -29,12 +32,12 @@ data class TrackMetadata(
     val isrc: String? = null,
     val genre: String? = null,
     val coverUrl: String? = null,
-    var lyrics: String? = null,
+    val lyrics: String? = null,
     val sourceUrl: String? = null,
     val sourceId: String? = null,
     val sourceProvider: String = "unknown",
-    var youtubeId: String? = null,
-    var youtubeUrl: String? = null
+    val youtubeId: String? = null,
+    val youtubeUrl: String? = null
 ) {
     val artistStr: String
         get() = if (artists.isEmpty()) "Unknown Artist" else artists.joinToString(", ")
@@ -46,6 +49,7 @@ data class TrackMetadata(
         get() = albumArtist.ifBlank { primaryArtist }
 }
 
+@Immutable
 data class PlaylistInfo(
     val title: String,
     val author: String = "Unknown",

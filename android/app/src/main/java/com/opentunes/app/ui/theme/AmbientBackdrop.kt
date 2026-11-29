@@ -4,7 +4,6 @@ import android.graphics.Bitmap
 import android.util.LruCache
 import androidx.compose.animation.animateColorAsState
 import androidx.compose.animation.core.snap
-import androidx.compose.foundation.Canvas
 import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxScope
@@ -19,10 +18,20 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.drawWithCache
 import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Canvas as ComposeCanvas
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.FilterQuality
+import androidx.compose.ui.graphics.ImageBitmap
+import androidx.compose.ui.graphics.ImageBitmapConfig
+import androidx.compose.ui.graphics.drawscope.CanvasDrawScope
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.unit.Density
+import androidx.compose.ui.unit.IntSize
+import androidx.compose.ui.unit.LayoutDirection
 import androidx.core.graphics.drawable.toBitmap
 import coil.imageLoader
 import coil.request.ImageRequest
@@ -159,29 +168,88 @@ fun AmbientBackdrop(
     content: @Composable BoxScope.() -> Unit
 ) {
     val baseBg = if (amoledBlack) PureBlack else MidnightCanvas
+    val clampedIntensity = intensity.coerceIn(0.55f, 1.15f)
 
     Box(
         modifier = modifier
             .fillMaxSize()
             .background(baseBg)
     ) {
-        // Pure Draw-phase multi-stop radial + vertical atmospheric canvas (zero child recomposition on color transition)
-        Canvas(modifier = Modifier.fillMaxSize()) {
-            val primary = paletteState.primaryState.value
-            val secondary = paletteState.secondaryState.value
-            val tertiary = paletteState.tertiaryState.value
+        // Hardware-blitted low-res cached atmospheric gradient surface (< 0.1ms GPU blit per frame)
+        val rasterCache = remember { BackdropRasterCache() }
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .drawWithCache {
+                    val dstW = size.width.toInt().coerceAtLeast(1)
+                    val dstH = size.height.toInt().coerceAtLeast(1)
+                    onDrawBehind {
+                        val bmp = rasterCache.resolveBitmap(
+                            primary = paletteState.primaryState.value,
+                            secondary = paletteState.secondaryState.value,
+                            tertiary = paletteState.tertiaryState.value,
+                            baseBg = baseBg,
+                            intensity = clampedIntensity
+                        )
+                        drawImage(
+                            image = bmp,
+                            dstSize = IntSize(dstW, dstH),
+                            filterQuality = FilterQuality.Medium
+                        )
+                    }
+                }
+        )
 
-            val w = size.width
-            val h = size.height
-            val clampedIntensity = intensity.coerceIn(0.55f, 1.15f)
+        content()
+    }
+}
 
-            // 1. Wide top-left atmospheric studio wash
+private class BackdropRasterCache {
+    private val texWidth = 180
+    private val texHeight = 396
+    private val bitmap = ImageBitmap(texWidth, texHeight, ImageBitmapConfig.Argb8888)
+    private val canvas = ComposeCanvas(bitmap)
+    private val drawScope = CanvasDrawScope()
+
+    private var lastPrimary = Color.Unspecified
+    private var lastSecondary = Color.Unspecified
+    private var lastTertiary = Color.Unspecified
+    private var lastBase = Color.Unspecified
+    private var lastIntensity = -1f
+
+    fun resolveBitmap(
+        primary: Color,
+        secondary: Color,
+        tertiary: Color,
+        baseBg: Color,
+        intensity: Float
+    ): ImageBitmap {
+        if (lastPrimary == primary &&
+            lastSecondary == secondary &&
+            lastTertiary == tertiary &&
+            lastBase == baseBg &&
+            lastIntensity == intensity
+        ) {
+            return bitmap
+        }
+
+        val w = texWidth.toFloat()
+        val h = texHeight.toFloat()
+
+        drawScope.draw(
+            density = Density(1f, 1f),
+            layoutDirection = LayoutDirection.Ltr,
+            canvas = canvas,
+            size = Size(w, h)
+        ) {
+            drawRect(color = baseBg)
+
             drawCircle(
                 brush = Brush.radialGradient(
                     colorStops = arrayOf(
-                        0.0f to primary.copy(alpha = (0.86f * clampedIntensity).coerceAtMost(0.95f)),
-                        0.32f to primary.copy(alpha = 0.54f * clampedIntensity),
-                        0.68f to primary.copy(alpha = 0.16f * clampedIntensity),
+                        0.0f to primary.copy(alpha = (0.86f * intensity).coerceAtMost(0.95f)),
+                        0.32f to primary.copy(alpha = 0.54f * intensity),
+                        0.68f to primary.copy(alpha = 0.16f * intensity),
                         1.0f to Color.Transparent
                     ),
                     center = Offset(w * 0.20f, h * 0.12f),
@@ -191,13 +259,12 @@ fun AmbientBackdrop(
                 center = Offset(w * 0.20f, h * 0.12f)
             )
 
-            // 2. Complementary right mid-tone bloom
             drawCircle(
                 brush = Brush.radialGradient(
                     colorStops = arrayOf(
-                        0.0f to secondary.copy(alpha = (0.78f * clampedIntensity).coerceAtMost(0.90f)),
-                        0.38f to secondary.copy(alpha = 0.40f * clampedIntensity),
-                        0.75f to secondary.copy(alpha = 0.10f * clampedIntensity),
+                        0.0f to secondary.copy(alpha = (0.78f * intensity).coerceAtMost(0.90f)),
+                        0.38f to secondary.copy(alpha = 0.40f * intensity),
+                        0.75f to secondary.copy(alpha = 0.10f * intensity),
                         1.0f to Color.Transparent
                     ),
                     center = Offset(w * 0.88f, h * 0.26f),
@@ -207,12 +274,11 @@ fun AmbientBackdrop(
                 center = Offset(w * 0.88f, h * 0.26f)
             )
 
-            // 3. Soft lower-mid harmonic fill behind floating chrome so capsules refract rich color
             drawCircle(
                 brush = Brush.radialGradient(
                     colorStops = arrayOf(
-                        0.0f to tertiary.copy(alpha = 0.42f * clampedIntensity),
-                        0.55f to tertiary.copy(alpha = 0.14f * clampedIntensity),
+                        0.0f to tertiary.copy(alpha = 0.42f * intensity),
+                        0.55f to tertiary.copy(alpha = 0.14f * intensity),
                         1.0f to Color.Transparent
                     ),
                     center = Offset(w * 0.50f, h * 0.62f),
@@ -222,11 +288,10 @@ fun AmbientBackdrop(
                 center = Offset(w * 0.50f, h * 0.62f)
             )
 
-            // 4. Multi-stop vertical velvet falloff for smooth transition & >= 4.5:1 legibility
             drawRect(
                 brush = Brush.verticalGradient(
                     colorStops = arrayOf(
-                        0.0f to primary.copy(alpha = 0.28f * clampedIntensity),
+                        0.0f to primary.copy(alpha = 0.28f * intensity),
                         0.22f to secondary.copy(alpha = 0.18f),
                         0.48f to baseBg.copy(alpha = 0.72f),
                         0.72f to baseBg.copy(alpha = 0.94f),
@@ -236,6 +301,11 @@ fun AmbientBackdrop(
             )
         }
 
-        content()
+        lastPrimary = primary
+        lastSecondary = secondary
+        lastTertiary = tertiary
+        lastBase = baseBg
+        lastIntensity = intensity
+        return bitmap
     }
 }

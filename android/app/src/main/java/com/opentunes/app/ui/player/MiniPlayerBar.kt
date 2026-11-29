@@ -56,6 +56,7 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.input.pointer.positionChange
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -66,6 +67,7 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.opentunes.app.service.MusicPlayerManager
 import com.opentunes.app.ui.theme.AmbientPaletteState
 import com.opentunes.app.ui.theme.Glassmorphism
@@ -89,6 +91,7 @@ fun MiniPlayerBar(
     val isPlaying by MusicPlayerManager.isPlaying.collectAsState()
 
     val currentTrack = track ?: return
+    val context = LocalContext.current
     val accent = LocalOpenTunesAccent.current
     val reducedMotion = LocalReducedMotion.current
     val scope = rememberCoroutineScope()
@@ -191,10 +194,11 @@ fun MiniPlayerBar(
                     onClick = { MusicPlayerManager.setFullScreenPlayerVisible(true) }
                 ),
             shape = CircleShape,
-            tint = ambientPaletteState.snapshot().primaryGlow,
+            tint = accent,
+            tintState = ambientPaletteState.primaryState,
             elevated = true,
-            shadowElevation = 18.dp,
-            borderBrush = Glassmorphism.glowBorder(accent, alpha = 0.52f)
+            shadowElevation = 22.dp,
+            borderBrush = remember(accent) { Glassmorphism.applePerimeterRim(tint = accent, elevated = true) }
         ) {
             Box(modifier = Modifier.fillMaxWidth()) {
                 MiniPlayerProgressOverlay(
@@ -236,8 +240,14 @@ fun MiniPlayerBar(
                                 contentAlignment = Alignment.Center
                             ) {
                                 if (!activeTrack.coverUrl.isNullOrBlank()) {
+                                    val coverRequest = remember(activeTrack.coverUrl, context) {
+                                        ImageRequest.Builder(context)
+                                            .data(activeTrack.coverUrl)
+                                            .size(144)
+                                            .build()
+                                    }
                                     AsyncImage(
-                                        model = activeTrack.coverUrl,
+                                        model = coverRequest,
                                         contentDescription = "${activeTrack.title} artwork",
                                         modifier = Modifier.fillMaxSize(),
                                         contentScale = ContentScale.Crop

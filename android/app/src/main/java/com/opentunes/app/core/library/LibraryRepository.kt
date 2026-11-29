@@ -9,12 +9,15 @@ import com.opentunes.app.service.MusicPlayerManager
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import org.json.JSONArray
+import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
 
@@ -40,10 +43,16 @@ object LibraryRepository {
 
     private val cache = ConcurrentHashMap<String, CachedTrack>()
     private val audioExtensions = setOf("mp3", "flac", "opus", "wav", "m4a", "ogg")
+    private const val INDEX_FILE_NAME = "opentunes_library_index_v1.json"
 
     fun init(context: Context) {
         appContext = context.applicationContext
-        rescan()
+        scope.launch {
+            loadPersistedIndex()
+            // Allow first frames & Splash dissolve to settle unobstructed before disk scan
+            delay(420L)
+            scanInternal(force = false)
+        }
     }
 
     fun rescan(force: Boolean = false) {
@@ -220,12 +229,18 @@ object LibraryRepository {
             }
 
             val fastSorted = sortFiles(initialTracks)
-            mutationMutex.withLock {
-                _tracks.value = fastSorted
-                _trackCount.value = fastSorted.size
+            val changedFast = _tracks.value != fastSorted
+            if (changedFast) {
+                mutationMutex.withLock {
+                    _tracks.value = fastSorted
+                    _trackCount.value = fastSorted.size
+                }
             }
 
-            if (filesToEnrich.isEmpty()) return@withContext
+            if (filesToEnrich.isEmpty()) {
+                if (changedFast) persistIndex()
+                return@withContext
+            }
 
             val enrichedMap = mutableMapOf<String, TrackMetadata>()
             for (f in filesToEnrich) {
@@ -248,9 +263,76 @@ object LibraryRepository {
                 _tracks.value = finalSorted
                 _trackCount.value = finalSorted.size
             }
+            persistIndex()
         } finally {
             _isScanning.value = false
         }
+    }
+
+    private suspend fun loadPersistedIndex() = withContext(Dispatchers.IO) {
+        if (!::appContext.isInitialized) return@withContext
+        val indexFile = File(appContext.filesDir, INDEX_FILE_NAME)
+        if (!indexFile.isFile || indexFile.length() == 0L) return@withContext
+        try {
+            val arr = JSONArray(indexFile.readText(Charsets.UTF_8))
+            val loaded = ArrayList<TrackMetadata>(arr.length())
+            for (i in 0 until arr.length()) {
+                val obj = arr.optJSONObject(i) ?: continue
+                val path = obj.optString("path").takeIf { it.isNotBlank() } ?: continue
+                val lm = obj.optLong("lastModified", 0L)
+                val size = obj.optLong("fileSize", 0L)
+                val title = obj.optString("title", "Unknown")
+                val artist = obj.optString("artist", "Unknown Artist")
+                val album = obj.optString("album", "OpenTunes Library")
+                val duration = obj.optDouble("duration", 0.0)
+                val coverUrl = obj.optString("coverUrl").takeIf { it.isNotBlank() }
+                val meta = TrackMetadata(
+                    title = title,
+                    artists = listOf(artist),
+                    album = album,
+                    albumArtist = artist,
+                    durationSeconds = duration,
+                    sourceUrl = path,
+                    sourceId = path,
+                    coverUrl = coverUrl,
+                    sourceProvider = "local"
+                )
+                cache[path] = CachedTrack(lm, size, meta)
+                loaded.add(meta)
+            }
+            if (loaded.isNotEmpty() && _tracks.value.isEmpty()) {
+                val sorted = sortFiles(loaded)
+                mutationMutex.withLock {
+                    if (_tracks.value.isEmpty()) {
+                        _tracks.value = sorted
+                        _trackCount.value = sorted.size
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+    }
+
+    private fun persistIndex() {
+        if (!::appContext.isInitialized) return
+        try {
+            val arr = JSONArray()
+            for ((path, entry) in cache) {
+                val t = entry.metadata
+                arr.put(
+                    JSONObject().apply {
+                        put("path", path)
+                        put("lastModified", entry.lastModified)
+                        put("fileSize", entry.fileSize)
+                        put("title", t.title)
+                        put("artist", t.primaryArtist)
+                        put("album", t.album)
+                        put("duration", t.durationSeconds)
+                        put("coverUrl", t.coverUrl ?: "")
+                    }
+                )
+            }
+            File(appContext.filesDir, INDEX_FILE_NAME).writeText(arr.toString(), Charsets.UTF_8)
+        } catch (_: Exception) {}
     }
 
     private fun fastMetadataFromFile(f: File): TrackMetadata {

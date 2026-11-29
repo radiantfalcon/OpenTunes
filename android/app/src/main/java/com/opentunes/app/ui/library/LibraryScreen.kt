@@ -1,15 +1,10 @@
 package com.opentunes.app.ui.library
 
 import androidx.activity.compose.BackHandler
-import androidx.compose.animation.AnimatedContent
-import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
-import androidx.compose.animation.fadeIn
-import androidx.compose.animation.fadeOut
-import androidx.compose.animation.slideInHorizontally
-import androidx.compose.animation.slideOutHorizontally
-import androidx.compose.animation.togetherWith
 import androidx.compose.foundation.ExperimentalFoundationApi
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -54,16 +49,23 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
+import androidx.compose.ui.ExperimentalComposeUiApi
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.focusProperties
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.graphicsLayer
+import androidx.compose.ui.input.pointer.PointerEventPass
+import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.semantics.heading
 import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
@@ -72,10 +74,11 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.opentunes.app.core.config.AppConfig
 import com.opentunes.app.core.library.LibraryRepository
 import com.opentunes.app.core.library.PlaylistOrderLogic
@@ -100,13 +103,14 @@ private sealed class ActiveGallerySelection {
     data object AllSongs : ActiveGallerySelection()
 }
 
-@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class)
+@OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun LibraryScreen(
     modifier: Modifier = Modifier,
     bottomOverlayPadding: Dp = 96.dp,
     requestedPlaylistName: String? = null,
-    onPlaylistRequestConsumed: () -> Unit = {}
+    onPlaylistRequestConsumed: () -> Unit = {},
+    isTabActive: Boolean = true
 ) {
     val context = LocalContext.current
     val options by AppConfig.options.collectAsState()
@@ -126,16 +130,12 @@ fun LibraryScreen(
     var isEditMode by remember { mutableStateOf(false) }
     var editableTracks by remember { mutableStateOf<List<TrackMetadata>>(emptyList()) }
 
-    BackHandler(enabled = activeGallery != null || isEditMode) {
+    BackHandler(enabled = isTabActive && (activeGallery != null || isEditMode)) {
         if (isEditMode) {
             isEditMode = false
         } else {
             activeGallery = null
         }
-    }
-
-    LaunchedEffect(Unit) {
-        LibraryRepository.rescan()
     }
 
     LaunchedEffect(activeGallery) {
@@ -173,29 +173,61 @@ fun LibraryScreen(
         }
     }
 
-    AnimatedContent(
-        targetState = activeGallery,
-        transitionSpec = {
-            if (reducedMotion) {
-                fadeIn(snap()) togetherWith fadeOut(snap())
-            } else {
-                val slideSpec = spring<IntOffset>(dampingRatio = 0.86f, stiffness = 360f)
-                if (targetState != null) {
-                    (slideInHorizontally(slideSpec) { width -> width / 4 } + fadeIn()) togetherWith
-                        (slideOutHorizontally(slideSpec) { width -> -width / 4 } + fadeOut())
-                } else {
-                    (slideInHorizontally(slideSpec) { width -> -width / 4 } + fadeIn()) togetherWith
-                        (slideOutHorizontally(slideSpec) { width -> width / 4 } + fadeOut())
-                }
-            }
-        },
-        label = "LibraryGalleryTransition",
+    var lastNonNullGallery by remember { mutableStateOf<ActiveGallerySelection?>(activeGallery) }
+    if (activeGallery != null) {
+        lastNonNullGallery = activeGallery
+    }
+    val isDetailOpen = activeGallery != null
+    val detailProgress = remember { Animatable(if (isDetailOpen) 1f else 0f) }
+    LaunchedEffect(isDetailOpen, reducedMotion) {
+        val target = if (isDetailOpen) 1f else 0f
+        if (reducedMotion) {
+            detailProgress.snapTo(target)
+        } else {
+            detailProgress.animateTo(
+                targetValue = target,
+                animationSpec = spring(dampingRatio = 0.90f, stiffness = 460f)
+            )
+        }
+        if (!isDetailOpen) {
+            lastNonNullGallery = null
+        }
+    }
+
+    Box(
         modifier = modifier
             .fillMaxSize()
             .statusBarsPadding()
             .displayCutoutPadding()
-    ) { gallery ->
-        if (gallery == null) {
+    ) {
+        // Level 1: Playlists Overview — kept warm & placed so scroll offset and TextLayouts survive drill-down
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .graphicsLayer {
+                    val p = detailProgress.value
+                    alpha = (1f - p * 1.15f).coerceIn(0f, 1f)
+                    translationX = if (reducedMotion || p <= 0.001f) 0f else -p * size.width * 0.14f
+                }
+                .focusProperties { canFocus = !isDetailOpen }
+                .then(
+                    if (!isDetailOpen) {
+                        Modifier
+                    } else {
+                        Modifier
+                            .clearAndSetSemantics {}
+                            .pointerInput(Unit) {
+                                awaitPointerEventScope {
+                                    while (true) {
+                                        awaitPointerEvent(PointerEventPass.Initial)
+                                            .changes
+                                            .forEach { it.consume() }
+                                    }
+                                }
+                            }
+                    }
+                )
+        ) {
             // Level 1: Playlists Overview
             LazyColumn(
                 modifier = Modifier
@@ -373,7 +405,40 @@ fun LibraryScreen(
                     }
                 }
             }
-        } else {
+        }
+
+        // Level 2: Playlist or All Songs View (GPU slide-over overlay)
+        val gallery = activeGallery ?: lastNonNullGallery
+        if (gallery != null) {
+            key(gallery) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxSize()
+                        .zIndex(1f)
+                        .graphicsLayer {
+                            val p = detailProgress.value
+                            alpha = p
+                            translationX = if (reducedMotion || p >= 0.999f) 0f else (1f - p) * size.width * 0.22f
+                        }
+                        .focusProperties { canFocus = isDetailOpen }
+                        .then(
+                            if (isDetailOpen) {
+                                Modifier
+                            } else {
+                                Modifier
+                                    .clearAndSetSemantics {}
+                                    .pointerInput(Unit) {
+                                        awaitPointerEventScope {
+                                            while (true) {
+                                                awaitPointerEvent(PointerEventPass.Initial)
+                                                    .changes
+                                                    .forEach { it.consume() }
+                                            }
+                                        }
+                                    }
+                            }
+                        )
+                ) {
             // Level 2: Playlist or All Songs View (Unified Continuous Song List)
             val isPlaylistContext = gallery is ActiveGallerySelection.Playlist
             val galleryTitle = when (gallery) {
@@ -565,9 +630,17 @@ fun LibraryScreen(
                         val isCurrent = currentPlayingTrack?.sourceUrl == track.sourceUrl
                         val isDragging = isEditMode && (dragState.draggingTrackKey == trackKey || dragState.draggingTrackIndex == index)
 
-                        val placementModifier = if (!reducedMotion && !isDragging) {
-                            Modifier.animateItemPlacement(
-                                spring(dampingRatio = 0.80f, stiffness = 420f)
+                        val rowModifier = if (isEditMode) {
+                            val placementModifier = if (!reducedMotion && !isDragging) {
+                                Modifier.animateItemPlacement(
+                                    spring(dampingRatio = 0.80f, stiffness = 420f)
+                                )
+                            } else {
+                                Modifier
+                            }
+                            placementModifier.dragReorderItemVisuals(
+                                isDragging = isDragging,
+                                dragDeltaY = dragState.dragDeltaY
                             )
                         } else {
                             Modifier
@@ -581,13 +654,17 @@ fun LibraryScreen(
                             isPlaying = isPlaying && isCurrent,
                             isEditMode = isEditMode,
                             isDragging = isDragging,
-                            dragHandleModifier = Modifier.dragHandlePointerInput(
-                                trackKey = trackKey,
-                                trackIndex = index,
-                                totalCount = displayedTracks.size,
-                                dragState = dragState,
-                                enabled = isEditMode
-                            ),
+                            dragHandleModifier = if (isEditMode) {
+                                Modifier.dragHandlePointerInput(
+                                    trackKey = trackKey,
+                                    trackIndex = index,
+                                    totalCount = displayedTracks.size,
+                                    dragState = dragState,
+                                    enabled = true
+                                )
+                            } else {
+                                Modifier
+                            },
                             onClick = {
                                 MusicPlayerManager.playTrack(
                                     context = context,
@@ -599,12 +676,11 @@ fun LibraryScreen(
                             onMenuClick = {
                                 actionTargetTrack = track
                             },
-                            modifier = placementModifier.dragReorderItemVisuals(
-                                isDragging = isDragging,
-                                dragDeltaY = dragState.dragDeltaY
-                            )
+                            modifier = rowModifier
                         )
                     }
+                }
+            }
                 }
             }
         }
@@ -626,17 +702,24 @@ fun PlaylistCard(
     tracks: List<TrackMetadata>,
     onClick: () -> Unit
 ) {
-    val firstCover = tracks.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl
+    val context = LocalContext.current
+    val firstCover = remember(tracks) {
+        tracks.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl
+    }
+    val coverRequest = remember(firstCover, context) {
+        firstCover?.let { ImageRequest.Builder(context).data(it).size(180).build() }
+    }
     val interactionSource = remember { MutableInteractionSource() }
+    val indication = LocalIndication.current
 
     DarkPanelSurface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 5.dp)
-            .bouncyPress(interactionSource)
+            .clip(RoundedCornerShape(18.dp))
             .clickable(
                 interactionSource = interactionSource,
-                indication = null,
+                indication = indication,
                 role = Role.Button,
                 onClick = onClick
             ),
@@ -657,9 +740,9 @@ fun PlaylistCard(
                     .border(0.8.dp, Color.White.copy(alpha = 0.16f), RoundedCornerShape(12.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                if (!firstCover.isNullOrBlank()) {
+                if (coverRequest != null) {
                     AsyncImage(
-                        model = firstCover,
+                        model = coverRequest,
                         contentDescription = name,
                         modifier = Modifier.fillMaxSize(),
                         contentScale = ContentScale.Crop
@@ -711,14 +794,15 @@ fun AllSongsCollageCard(
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val indication = LocalIndication.current
     DarkPanelSurface(
         modifier = Modifier
             .fillMaxWidth()
             .padding(vertical = 5.dp)
-            .bouncyPress(interactionSource)
+            .clip(RoundedCornerShape(18.dp))
             .clickable(
                 interactionSource = interactionSource,
-                indication = null,
+                indication = indication,
                 role = Role.Button,
                 onClick = onClick
             ),
@@ -770,8 +854,13 @@ fun CollageCoverArt(
     tracks: List<TrackMetadata>,
     modifier: Modifier = Modifier
 ) {
+    val context = LocalContext.current
     val validCovers = remember(tracks) {
         tracks.mapNotNull { it.coverUrl }.filter { it.isNotBlank() }.distinct().take(4)
+    }
+    val collageRequests = remember(validCovers, context) {
+        val targetSize = if (validCovers.size >= 4) 96 else 180
+        validCovers.map { url -> ImageRequest.Builder(context).data(url).size(targetSize).build() }
     }
 
     Box(
@@ -783,20 +872,20 @@ fun CollageCoverArt(
         contentAlignment = Alignment.Center
     ) {
         when {
-            validCovers.size >= 4 -> {
+            collageRequests.size >= 4 -> {
                 Column(modifier = Modifier.fillMaxSize()) {
                     Row(modifier = Modifier.weight(1f)) {
-                        AsyncImage(model = validCovers[0], contentDescription = null, modifier = Modifier.weight(1f).fillMaxHeight(), contentScale = ContentScale.Crop)
-                        AsyncImage(model = validCovers[1], contentDescription = null, modifier = Modifier.weight(1f).fillMaxHeight(), contentScale = ContentScale.Crop)
+                        AsyncImage(model = collageRequests[0], contentDescription = null, modifier = Modifier.weight(1f).fillMaxHeight(), contentScale = ContentScale.Crop)
+                        AsyncImage(model = collageRequests[1], contentDescription = null, modifier = Modifier.weight(1f).fillMaxHeight(), contentScale = ContentScale.Crop)
                     }
                     Row(modifier = Modifier.weight(1f)) {
-                        AsyncImage(model = validCovers[2], contentDescription = null, modifier = Modifier.weight(1f).fillMaxHeight(), contentScale = ContentScale.Crop)
-                        AsyncImage(model = validCovers[3], contentDescription = null, modifier = Modifier.weight(1f).fillMaxHeight(), contentScale = ContentScale.Crop)
+                        AsyncImage(model = collageRequests[2], contentDescription = null, modifier = Modifier.weight(1f).fillMaxHeight(), contentScale = ContentScale.Crop)
+                        AsyncImage(model = collageRequests[3], contentDescription = null, modifier = Modifier.weight(1f).fillMaxHeight(), contentScale = ContentScale.Crop)
                     }
                 }
             }
-            validCovers.isNotEmpty() -> {
-                AsyncImage(model = validCovers.first(), contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
+            collageRequests.isNotEmpty() -> {
+                AsyncImage(model = collageRequests.first(), contentDescription = null, modifier = Modifier.fillMaxSize(), contentScale = ContentScale.Crop)
             }
             else -> {
                 Icon(imageVector = Icons.Rounded.MusicNote, contentDescription = null, tint = TextSecondary, modifier = Modifier.size(26.dp))

@@ -11,6 +11,7 @@ import com.opentunes.app.core.download.DownloadManager
 import com.opentunes.app.core.library.LibraryRepository
 import com.opentunes.app.core.library.PlaylistOrderStore
 import com.opentunes.app.core.library.RecentlyPlayedManager
+import com.opentunes.app.core.library.UserPlaylistStore
 import com.opentunes.app.core.youtube.YouTubeMusicExtractor
 import java.io.File
 
@@ -22,6 +23,7 @@ class OpenTunesApplication : Application(), ImageLoaderFactory {
         DownloadManager.init(this)
         YouTubeMusicExtractor.init()
         LibraryRepository.init(this)
+        UserPlaylistStore.init(this)
         RecentlyPlayedManager.init(this)
         PlaylistOrderStore.init(this)
     }

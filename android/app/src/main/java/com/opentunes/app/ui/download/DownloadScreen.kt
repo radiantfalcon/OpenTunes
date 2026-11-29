@@ -54,7 +54,6 @@ import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -82,11 +81,15 @@ import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.opentunes.app.R
+import com.opentunes.app.core.config.AppConfig
 import com.opentunes.app.core.download.DownloadManager
 import com.opentunes.app.core.download.DownloadTaskSnapshot
 import com.opentunes.app.core.library.LibraryRepository
+import com.opentunes.app.core.library.PlaylistCatalogLogic
+import com.opentunes.app.core.library.PlaylistOrderStore
 import com.opentunes.app.core.library.PlayStatsLogic
 import com.opentunes.app.core.library.RecentlyPlayedManager
+import com.opentunes.app.core.library.UserPlaylistStore
 import com.opentunes.app.core.models.PlaylistInfo
 import com.opentunes.app.core.models.TrackMetadata
 import com.opentunes.app.core.spotify.SpotifyExtractor
@@ -94,6 +97,9 @@ import com.opentunes.app.core.youtube.YouTubeMusicExtractor
 import com.opentunes.app.service.MusicPlayerManager
 import com.opentunes.app.ui.components.FeedbackTone
 import com.opentunes.app.ui.components.LiquidFeedbackManager
+import com.opentunes.app.ui.components.PlaylistPickerMode
+import com.opentunes.app.ui.components.PlaylistPickerSheet
+import com.opentunes.app.ui.components.SearchTrackActionSheet
 import com.opentunes.app.ui.components.TrackActionSheet
 import com.opentunes.app.ui.components.UnifiedSongRow
 import com.opentunes.app.ui.theme.DarkPanelSurface
@@ -131,10 +137,22 @@ fun DownloadScreen(
     var isResolvingUrl by remember { DownloadSearchState::isResolvingUrl }
     var searchError by remember { mutableStateOf<String?>(null) }
 
+    val options by AppConfig.options.collectAsState()
     val tasks by DownloadManager.tasks.collectAsState()
     val batchSummary = rememberDownloadBatchSummary(tasks)
     val playStats by RecentlyPlayedManager.playStats.collectAsState()
     val downloadedTracks by LibraryRepository.tracks.collectAsState()
+    val userPlaylists by UserPlaylistStore.playlists.collectAsState()
+    val orderRevision by PlaylistOrderStore.revision.collectAsState()
+    val availablePlaylists = remember(downloadedTracks, userPlaylists, options.outputDir, orderRevision) {
+        PlaylistCatalogLogic.mergePlaylists(
+            downloadedTracks = downloadedTracks,
+            baseOutputDir = options.outputDir,
+            userPlaylists = userPlaylists
+        ) { name, list ->
+            PlaylistOrderStore.applyOrder(name, list)
+        }.values.toList()
+    }
     val mostRepeated = remember(playStats, downloadedTracks) {
         PlayStatsLogic.selectMostRepeated(
             stats = playStats,
@@ -146,13 +164,14 @@ fun DownloadScreen(
     val currentPlayingTrack by MusicPlayerManager.currentTrack.collectAsState()
     val isPlaying by MusicPlayerManager.isPlaying.collectAsState()
 
-    val scope = rememberCoroutineScope()
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
     val searchFocusRequester = remember { FocusRequester() }
     val accent = LocalOpenTunesAccent.current
     val reducedMotion = LocalReducedMotion.current
-    var actionTargetTrack by remember { mutableStateOf<TrackMetadata?>(null) }
+    var feedActionTargetTrack by remember { mutableStateOf<TrackMetadata?>(null) }
+    var searchActionTargetTrack by remember { mutableStateOf<TrackMetadata?>(null) }
+    var playlistPickerTarget by remember { mutableStateOf<Pair<TrackMetadata, PlaylistPickerMode>?>(null) }
 
     val isDirectLinkQuery = remember(searchQuery) {
         SearchQueryClassifier.isDirectMediaLink(searchQuery) ||
@@ -338,11 +357,11 @@ fun DownloadScreen(
             item {
                 SpeedDialSection(
                     onTrackPlay = { track, queueList ->
-                        playTrackFromFeed(context, track, queueList, scope)
+                        playTrackFromFeed(context, track, queueList)
                     },
                     onOpenPlaylist = onOpenPlaylist,
                     onTrackLongPress = { track ->
-                        actionTargetTrack = track
+                        feedActionTargetTrack = track
                     },
                     onEmptyActionClick = {
                         searchFocusRequester.requestFocus()
@@ -356,7 +375,7 @@ fun DownloadScreen(
                     MostRepeatedShelfSection(
                         tracks = mostRepeated,
                         onTrackClick = { track ->
-                            playTrackFromFeed(context, track, mostRepeated, scope)
+                            playTrackFromFeed(context, track, mostRepeated)
                         }
                     )
                 }
@@ -537,9 +556,6 @@ fun DownloadScreen(
                 items = searchResults,
                 key = { idx, item -> "${idx}_${item.sourceId ?: item.title}" }
             ) { idx, track ->
-                val isQueued = tasks.any {
-                    it.track.title == track.title && it.track.primaryArtist == track.primaryArtist
-                }
                 val isCurrent = currentPlayingTrack?.let {
                     (it.sourceId != null && it.sourceId == track.sourceId) ||
                         (it.title == track.title && it.primaryArtist == track.primaryArtist)
@@ -552,53 +568,77 @@ fun DownloadScreen(
                     isCurrentPlaying = isCurrent,
                     isPlaying = isPlaying && isCurrent,
                     onClick = {
-                        playTrackFromFeed(context, track, searchResults, scope)
+                        playTrackFromFeed(context, track, searchResults)
                     },
                     onMenuClick = {
-                        actionTargetTrack = track
-                    },
-                    trailingExtraContent = {
-                        val dlInteraction = remember { MutableInteractionSource() }
-                        Box(
-                            modifier = Modifier
-                                .size(48.dp)
-                                .clip(CircleShape)
-                                .bouncyPress(dlInteraction, pressedScale = 0.88f)
-                                .clickable(
-                                    interactionSource = dlInteraction,
-                                    indication = null,
-                                    role = androidx.compose.ui.semantics.Role.Button,
-                                    onClickLabel = if (isQueued) "Already queued" else "Download ${track.title}",
-                                    onClick = {
-                                        if (!isQueued) {
-                                            DownloadManager.enqueue(track)
-                                            LiquidFeedbackManager.show("Queued \"${track.title}\"", FeedbackTone.SUCCESS)
-                                        } else {
-                                            LiquidFeedbackManager.show("Already in download queue", FeedbackTone.INFO)
-                                        }
-                                    }
-                                ),
-                            contentAlignment = Alignment.Center
-                        ) {
-                            Icon(
-                                imageVector = if (isQueued) Icons.Rounded.CheckCircle else Icons.Rounded.Download,
-                                contentDescription = if (isQueued) "Queued" else "Download",
-                                tint = if (isQueued) SignalEmerald else accent,
-                                modifier = Modifier.size(20.dp)
-                            )
-                        }
+                        searchActionTargetTrack = track
                     }
                 )
             }
         }
     }
 
-    actionTargetTrack?.let { target ->
+    searchActionTargetTrack?.let { target ->
+        SearchTrackActionSheet(
+            track = target,
+            onDismiss = { searchActionTargetTrack = null },
+            onDownload = {
+                DownloadManager.enqueue(target, playlistTitle = "")
+                LiquidFeedbackManager.show("Downloading \"${target.title}\" to All songs", FeedbackTone.SUCCESS)
+                searchActionTargetTrack = null
+            },
+            onAddToPlaylist = {
+                playlistPickerTarget = target to PlaylistPickerMode.ADD_ONLY
+                searchActionTargetTrack = null
+            },
+            onAddToPlaylistAndDownload = {
+                playlistPickerTarget = target to PlaylistPickerMode.ADD_AND_DOWNLOAD
+                searchActionTargetTrack = null
+            }
+        )
+    }
+
+    playlistPickerTarget?.let { (target, mode) ->
+        PlaylistPickerSheet(
+            track = target,
+            mode = mode,
+            playlists = availablePlaylists,
+            onCreatePlaylist = { title ->
+                UserPlaylistStore.createPlaylist(title, availablePlaylists.map { it.name })?.name
+            },
+            onConfirm = { selectedPlaylists ->
+                if (mode == PlaylistPickerMode.ADD_ONLY) {
+                    UserPlaylistStore.addTrackToPlaylists(target, selectedPlaylists)
+                    LiquidFeedbackManager.show(
+                        "Added to ${selectedPlaylists.size} ${if (selectedPlaylists.size == 1) "playlist" else "playlists"}",
+                        FeedbackTone.SUCCESS
+                    )
+                } else {
+                    val folderNames = availablePlaylists.filter { it.hasFolderTracks }.map { it.name }.toSet()
+                    val plan = PlaylistCatalogLogic.resolveAddAndDownloadPlan(selectedPlaylists, folderNames)
+                    if (plan.customPlaylistTargets.isNotEmpty()) {
+                        UserPlaylistStore.addTrackToPlaylists(target, plan.customPlaylistTargets)
+                    }
+                    DownloadManager.enqueue(target, playlistTitle = plan.downloadPlaylistFolder)
+                    val destLabel = if (plan.customPlaylistTargets.isEmpty()) {
+                        "All downloaded songs"
+                    } else {
+                        plan.customPlaylistTargets.joinToString(", ")
+                    }
+                    LiquidFeedbackManager.show("Downloading to $destLabel", FeedbackTone.SUCCESS)
+                }
+                playlistPickerTarget = null
+            },
+            onDismiss = { playlistPickerTarget = null }
+        )
+    }
+
+    feedActionTargetTrack?.let { target ->
         TrackActionSheet(
             track = target,
             playlistName = null,
             allowDelete = !target.sourceUrl.isNullOrBlank() && File(target.sourceUrl).exists(),
-            onDismiss = { actionTargetTrack = null }
+            onDismiss = { feedActionTargetTrack = null }
         )
     }
 }
@@ -733,30 +773,12 @@ private fun MostRepeatedShelfSection(
 private fun playTrackFromFeed(
     context: android.content.Context,
     track: TrackMetadata,
-    playlistContext: List<TrackMetadata>,
-    scope: kotlinx.coroutines.CoroutineScope
+    playlistContext: List<TrackMetadata>
 ) {
-    val sourceUrl = track.sourceUrl
-    if (sourceUrl != null && File(sourceUrl).exists()) {
-        val localPlaylist = playlistContext.filter { it.sourceUrl != null && File(it.sourceUrl).exists() }
-        MusicPlayerManager.playTrack(
-            context = context,
-            track = track,
-            fullPlaylist = if (localPlaylist.isNotEmpty()) localPlaylist else listOf(track)
-        )
-    } else {
-        scope.launch {
-            LiquidFeedbackManager.show("Starting stream...", FeedbackTone.INFO)
-            try {
-                val targetUrl = track.youtubeUrl ?: sourceUrl ?: "https://www.youtube.com/watch?v=${track.youtubeId}"
-                val streamUrl = YouTubeMusicExtractor.getStreamUrl(targetUrl)
-                val playable = track.copy(sourceUrl = streamUrl)
-                MusicPlayerManager.playTrack(context, playable)
-            } catch (e: CancellationException) {
-                throw e
-            } catch (e: Exception) {
-                LiquidFeedbackManager.show(e.message ?: "Playback failed", FeedbackTone.DESTRUCTIVE)
-            }
-        }
-    }
+    val queueList = if (playlistContext.isNotEmpty()) playlistContext else listOf(track)
+    MusicPlayerManager.playTrack(
+        context = context,
+        track = track,
+        fullPlaylist = queueList
+    )
 }

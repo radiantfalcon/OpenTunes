@@ -68,6 +68,7 @@ object PlayStatsLogic {
     ): List<TrackMetadata> {
         if (stats.isEmpty()) return emptyList()
         val libraryByKey = libraryTracks.associateBy { trackKey(it) }
+        val libraryIndex = PlaylistCatalogLogic.buildLibraryIndex(libraryTracks)
         return stats.values
             .asSequence()
             .filter { it.count >= minRepeats }
@@ -76,7 +77,9 @@ object PlayStatsLogic {
                     .thenByDescending { it.lastPlayedAtMs }
             )
             .mapNotNull { entry ->
-                libraryByKey[entry.trackKey] ?: entry.lastTrack.takeIf { it.sourceUrl == null || !it.sourceUrl.startsWith("/") || libraryByKey.isEmpty() }
+                libraryByKey[entry.trackKey]
+                    ?: libraryIndex.findMatch(entry.lastTrack)
+                    ?: entry.lastTrack.takeIf { it.sourceUrl == null || !it.sourceUrl.startsWith("/") || libraryByKey.isEmpty() }
             }
             .distinctBy { trackKey(it) }
             .take(limit)

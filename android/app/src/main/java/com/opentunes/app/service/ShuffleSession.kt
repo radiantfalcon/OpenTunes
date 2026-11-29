@@ -24,6 +24,18 @@ data class ShuffleSession(
 
     fun hasPrevious(): Boolean = historyCursor > 0
 
+    fun peekNextIndex(repeatAll: Boolean): Int? {
+        if (queueSize <= 0 || shuffledOrder.isEmpty()) return null
+        if (historyCursor < history.lastIndex) {
+            return history[historyCursor + 1]
+        }
+        val nextOrderCursor = orderCursor + 1
+        if (nextOrderCursor < shuffledOrder.size) {
+            return shuffledOrder[nextOrderCursor]
+        }
+        return if (repeatAll) shuffledOrder.firstOrNull() else null
+    }
+
     fun stepNext(repeatAll: Boolean, random: Random = Random.Default): ShuffleStepNextResult {
         if (queueSize <= 0 || shuffledOrder.isEmpty()) {
             return ShuffleStepNextResult(null, this)

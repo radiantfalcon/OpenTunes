@@ -61,6 +61,10 @@ object LibraryRepository {
         }
     }
 
+    fun findLocalMatch(track: TrackMetadata): TrackMetadata? {
+        return PlaylistCatalogLogic.findLocalOfflineMatch(track, _tracks.value)
+    }
+
     fun notifyFileDownloaded(file: File) {
         scope.launch {
             if (!file.exists() || file.length() < 10_000) return@launch
@@ -115,6 +119,7 @@ object LibraryRepository {
         }
 
         PlaylistOrderStore.removeGlobally(track)
+        UserPlaylistStore.removeTrackGlobally(track)
         RecentlyPlayedManager.removeTrack(track)
         MusicPlayerManager.removeTrackFromQueue(track)
 
@@ -125,18 +130,20 @@ object LibraryRepository {
     }
 
     suspend fun removeTrackFromPlaylist(playlistName: String, track: TrackMetadata): Boolean = withContext(Dispatchers.IO) {
-        val path = track.sourceUrl?.takeIf { it.isNotBlank() } ?: return@withContext false
+        val removedCustom = UserPlaylistStore.removeTrackFromPlaylist(playlistName, track)
+        val path = track.sourceUrl?.takeIf { it.isNotBlank() } ?: return@withContext removedCustom
         val baseDir = File(AppConfig.options.value.outputDir).canonicalFile
         val file = File(path).canonicalFile
         val parent = file.parentFile?.canonicalFile
 
         if (!PlaylistOrderLogic.isPathInsideDirectory(baseDir, file)) {
-            return@withContext false
+            PlaylistOrderStore.removeFromPlaylistOrder(playlistName, PlaylistOrderLogic.trackIdentityKey(track))
+            return@withContext removedCustom
         }
 
         val isDirectPlaylistMember = parent != null &&
             parent.parentFile?.canonicalFile == baseDir &&
-            parent.name == playlistName
+            parent.name.equals(playlistName, ignoreCase = true)
 
         if (isDirectPlaylistMember && file.exists() && file.isFile) {
             val destFile = resolveNonCollidingTarget(baseDir, file.name)
@@ -176,6 +183,11 @@ object LibraryRepository {
                 }
                 return@withContext true
             }
+        }
+
+        if (removedCustom) {
+            PlaylistOrderStore.removeFromPlaylistOrder(playlistName, PlaylistOrderLogic.trackIdentityKey(track))
+            return@withContext true
         }
 
         PlaylistOrderStore.excludeFromPlaylist(playlistName, track)

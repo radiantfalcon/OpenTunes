@@ -65,9 +65,11 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.opentunes.app.core.config.AppConfig
 import com.opentunes.app.core.library.LibraryRepository
+import com.opentunes.app.core.library.PlaylistCatalogLogic
 import com.opentunes.app.core.library.PlaylistOrderStore
 import com.opentunes.app.core.library.RecentlyPlayedManager
 import com.opentunes.app.core.library.RecommendationManager
+import com.opentunes.app.core.library.UserPlaylistStore
 import com.opentunes.app.core.models.TrackMetadata
 import com.opentunes.app.service.MusicPlayerManager
 import com.opentunes.app.ui.components.LivingEqualizer
@@ -81,7 +83,6 @@ import com.opentunes.app.ui.theme.TextPrimary
 import com.opentunes.app.ui.theme.TextSecondary
 import com.opentunes.app.ui.theme.bouncyPress
 import kotlinx.coroutines.launch
-import java.io.File
 
 private data class SpeedDialPlaylistModel(
     val name: String,
@@ -104,11 +105,11 @@ fun SpeedDialSection(
     onOpenPlaylist: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
-    val context = LocalContext.current
     val options by AppConfig.options.collectAsState()
     val recentPlaylists by RecentlyPlayedManager.recentPlaylists.collectAsState()
     val recentTracks by RecentlyPlayedManager.recentTracks.collectAsState()
     val downloadedTracks by LibraryRepository.tracks.collectAsState()
+    val userPlaylists by UserPlaylistStore.playlists.collectAsState()
     val orderRevision by PlaylistOrderStore.revision.collectAsState()
     val currentPlaying by MusicPlayerManager.currentTrack.collectAsState()
     val isPlaying by MusicPlayerManager.isPlaying.collectAsState()
@@ -117,37 +118,14 @@ fun SpeedDialSection(
     val fontScale = LocalDensity.current.fontScale
     val scope = rememberCoroutineScope()
 
-    val resolveCover = remember(context) {
-        { track: TrackMetadata ->
-            if (!track.coverUrl.isNullOrBlank()) {
-                track
-            } else if (track.sourceUrl != null) {
-                val f = File(track.sourceUrl)
-                val coverFile = File(File(context.cacheDir, "covers"), "${f.nameWithoutExtension}_cover.jpg")
-                if (coverFile.exists() && coverFile.length() > 0L) {
-                    track.copy(coverUrl = "file://${coverFile.absolutePath}")
-                } else {
-                    track
-                }
-            } else {
-                track
-            }
+    val playlistGroups = remember(downloadedTracks, userPlaylists, options.outputDir, orderRevision) {
+        PlaylistCatalogLogic.mergePlaylists(
+            downloadedTracks = downloadedTracks,
+            baseOutputDir = options.outputDir,
+            userPlaylists = userPlaylists
+        ) { name, tracks ->
+            PlaylistOrderStore.applyOrder(name, tracks)
         }
-    }
-
-    val playlistGroups = remember(downloadedTracks, options.outputDir, orderRevision) {
-        val baseDir = File(options.outputDir).canonicalFile
-        val groups = linkedMapOf<String, MutableList<TrackMetadata>>()
-        for (t in downloadedTracks) {
-            val f = t.sourceUrl?.let { File(it).canonicalFile }
-            val parent = f?.parentFile
-            if (parent != null && !parent.absolutePath.equals(baseDir.absolutePath, ignoreCase = true)) {
-                groups.getOrPut(parent.name) { mutableListOf() }.add(resolveCover(t))
-            }
-        }
-        groups.mapValues { (name, rawList) ->
-            PlaylistOrderStore.applyOrder(name, rawList)
-        }.filterValues { it.isNotEmpty() }
     }
 
     val playedPlaylistModels = remember(recentPlaylists, playlistGroups) {
@@ -156,13 +134,13 @@ fun SpeedDialSection(
             val matched = playlistGroups.entries
                 .firstOrNull { it.key.equals(entry.name, ignoreCase = true) }
                 ?: continue
-            val covers = (listOfNotNull(entry.coverUrl) + matched.value.mapNotNull { it.coverUrl })
+            val covers = (listOfNotNull(entry.coverUrl) + matched.value.coverUrls)
                 .filter { it.isNotBlank() }
                 .distinct()
                 .take(4)
             result[matched.key] = SpeedDialPlaylistModel(
                 name = matched.key,
-                tracks = matched.value,
+                tracks = matched.value.tracks,
                 coverUrls = covers
             )
         }
@@ -171,11 +149,18 @@ fun SpeedDialSection(
 
     val speedDialTracksMap = remember(recentTracks, downloadedTracks) {
         val recommended = RecommendationManager.getRecommendedTracks(downloadedTracks, limit = 26)
-        val combined = LinkedHashMap<String, TrackMetadata>()
+        val libraryIndex = PlaylistCatalogLogic.buildLibraryIndex(downloadedTracks)
+        val combined = LinkedHashMap<String, TrackMetadata>(recentTracks.size + recommended.size + downloadedTracks.size)
         (recentTracks + recommended + downloadedTracks).forEach { raw ->
-            val key = raw.sourceUrl ?: raw.sourceId ?: "${raw.title}_${raw.primaryArtist}"
+            val src = raw.sourceUrl
+            val upgraded = if (src == null || !src.startsWith("/")) {
+                libraryIndex.findMatch(raw) ?: raw
+            } else {
+                raw
+            }
+            val key = upgraded.sourceUrl ?: upgraded.sourceId ?: "${upgraded.title}_${upgraded.primaryArtist}"
             if (!combined.containsKey(key)) {
-                combined[key] = resolveCover(raw)
+                combined[key] = upgraded
             }
         }
         combined
@@ -359,7 +344,7 @@ fun SpeedDialSection(
                                         accent = accent,
                                         fontScale = fontScale,
                                         onClick = {
-                                            val mixPool = (downloadedTracks.map(resolveCover) + speedDialTracks)
+                                            val mixPool = (downloadedTracks + speedDialTracks)
                                                 .distinctBy { it.sourceUrl ?: it.sourceId ?: it.title }
                                             if (mixPool.isNotEmpty()) {
                                                 val shuffled = mixPool.shuffled()

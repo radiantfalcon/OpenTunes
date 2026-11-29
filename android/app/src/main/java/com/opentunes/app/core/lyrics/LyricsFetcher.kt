@@ -42,10 +42,19 @@ object LyricsFetcher {
         )
     }
 
+    private fun normalizeArtistForQuery(rawArtist: String): String {
+        return rawArtist
+            .replace(Regex("\\s*-\\s*Topic$", RegexOption.IGNORE_CASE), "")
+            .replace(Regex("\\s*(?:VEVO|Official)$", RegexOption.IGNORE_CASE), "")
+            .trim()
+            .ifBlank { rawArtist }
+    }
+
     private fun queryExactGet(track: TrackMetadata): LyricsResult {
         val urlBuilder = API_GET_URL.toHttpUrlOrNull()?.newBuilder() ?: return LyricsResult(null, null)
+        val cleanArtist = normalizeArtistForQuery(track.primaryArtist)
         urlBuilder.addQueryParameter("track_name", track.title)
-        urlBuilder.addQueryParameter("artist_name", track.primaryArtist)
+        urlBuilder.addQueryParameter("artist_name", cleanArtist)
         if (track.album.isNotBlank() && track.album != "Single" && track.album != "Unknown Album") {
             urlBuilder.addQueryParameter("album_name", track.album)
         }
@@ -85,9 +94,10 @@ object LyricsFetcher {
             .ifBlank { track.title }
 
         val urlBuilder = API_SEARCH_URL.toHttpUrlOrNull()?.newBuilder() ?: return LyricsResult(null, null)
+        val cleanArtist = normalizeArtistForQuery(track.primaryArtist)
         urlBuilder.addQueryParameter("track_name", cleanTitle)
-        if (track.primaryArtist.isNotBlank() && track.primaryArtist != "Unknown Artist") {
-            urlBuilder.addQueryParameter("artist_name", track.primaryArtist)
+        if (cleanArtist.isNotBlank() && !cleanArtist.equals("Unknown Artist", ignoreCase = true)) {
+            urlBuilder.addQueryParameter("artist_name", cleanArtist)
         }
 
         val request = Request.Builder()

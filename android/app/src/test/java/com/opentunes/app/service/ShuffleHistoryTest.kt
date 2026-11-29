@@ -74,4 +74,25 @@ class ShuffleHistoryTest {
         val s2 = session.stepNext(repeatAll = true)
         assertTrue(s2.nextIndex in 0..1)
     }
+
+    @Test
+    fun `peekNextIndex predicts forward history then shuffled order and repeatAll without mutating`() {
+        var session = ShuffleSession.create(
+            queueSize = 3,
+            startIndex = 1,
+            shuffledOrder = listOf(1, 2, 0)
+        )
+        assertEquals(2, session.peekNextIndex(repeatAll = false))
+
+        session = session.stepNext(repeatAll = false).updatedSession // -> 2
+        assertEquals(0, session.peekNextIndex(repeatAll = false))
+
+        session = session.stepPrevious(repeatAll = false).updatedSession // back -> 1
+        assertEquals(2, session.peekNextIndex(repeatAll = false))
+
+        session = session.stepNext(repeatAll = false).updatedSession // forward -> 2
+        session = session.stepNext(repeatAll = false).updatedSession // -> 0 (last)
+        assertNull(session.peekNextIndex(repeatAll = false))
+        assertEquals(1, session.peekNextIndex(repeatAll = true))
+    }
 }

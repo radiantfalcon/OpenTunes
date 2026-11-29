@@ -115,38 +115,41 @@ object YouTubeMusicExtractor {
         val results = mutableListOf<TrackMetadata>()
         try {
             val qh = ServiceList.YouTube.searchQHFactory.fromQuery(query, Collections.singletonList("music_songs"), "")
-            val searchInfo = SearchInfo.getInfo(ServiceList.YouTube, qh)
+            var items = SearchInfo.getInfo(ServiceList.YouTube, qh).relatedItems.filterIsInstance<StreamInfoItem>()
+            if (items.isEmpty()) {
+                val broadQh = ServiceList.YouTube.searchQHFactory.fromQuery(query, Collections.emptyList(), "")
+                items = SearchInfo.getInfo(ServiceList.YouTube, broadQh).relatedItems.filterIsInstance<StreamInfoItem>()
+            }
 
-            for (item in searchInfo.relatedItems) {
-                if (item is StreamInfoItem) {
-                    val vid = parseVideoId(item.url) ?: ""
-                    var artist = item.uploaderName ?: "Unknown Artist"
-                    var title = item.name ?: "Unknown Track"
+            for (item in items) {
+                val vid = parseVideoId(item.url) ?: ""
+                var artist = item.uploaderName ?: "Unknown Artist"
+                var title = item.name ?: "Unknown Track"
 
-                    if (title.contains(" - ")) {
-                        val parts = title.split(" - ", limit = 2)
-                        artist = parts[0].trim()
-                        title = parts[1].trim()
-                    }
-
-                    title = cleanTrackTitle(title)
-
-                    results.add(
-                        TrackMetadata(
-                            title = title,
-                            artists = listOf(artist),
-                            album = "Single",
-                            albumArtist = artist,
-                            durationSeconds = item.duration.toDouble(),
-                            coverUrl = item.thumbnails.maxByOrNull { it.height }?.url,
-                            sourceUrl = item.url,
-                            sourceId = vid,
-                            sourceProvider = "youtube",
-                            youtubeId = vid,
-                            youtubeUrl = item.url
-                        )
-                    )
+                if (title.contains(" - ")) {
+                    val parts = title.split(" - ", limit = 2)
+                    artist = parts[0].trim()
+                    title = parts[1].trim()
                 }
+
+                title = cleanTrackTitle(title)
+                val canonicalWatchUrl = if (vid.isNotEmpty()) "https://www.youtube.com/watch?v=$vid" else item.url
+
+                results.add(
+                    TrackMetadata(
+                        title = title,
+                        artists = listOf(artist),
+                        album = "Single",
+                        albumArtist = artist,
+                        durationSeconds = item.duration.toDouble(),
+                        coverUrl = item.thumbnails.maxByOrNull { it.height }?.url,
+                        sourceUrl = canonicalWatchUrl,
+                        sourceId = vid.ifEmpty { item.url },
+                        sourceProvider = "youtube",
+                        youtubeId = vid,
+                        youtubeUrl = canonicalWatchUrl
+                    )
+                )
             }
         } catch (e: Exception) {
             e.printStackTrace()
@@ -278,32 +281,42 @@ object YouTubeMusicExtractor {
         )
     }
 
-    suspend fun getStreamUrl(youtubeUrl: String): String = withContext(Dispatchers.IO) {
+    suspend fun getStreamUrl(youtubeUrl: String, forceRefresh: Boolean = false): String = withContext(Dispatchers.IO) {
+        init()
+        InnerTubeStreamResolver.resolveStreamUrlForYouTubeUrl(youtubeUrl, forceRefresh = forceRefresh)
+            ?.takeIf { it.isNotBlank() }
+            ?: resolveBestAudioUrlDirect(youtubeUrl)
+            ?: throw IllegalStateException("No streams found for $youtubeUrl")
+    }
+
+    internal suspend fun resolveBestAudioUrlDirect(youtubeUrl: String): String? = withContext(Dispatchers.IO) {
         init()
         var lastEx: Exception? = null
-        for (attempt in 1..3) {
+        for (attempt in 1..2) {
             try {
                 val info = StreamInfo.getInfo(ServiceList.YouTube, youtubeUrl)
                 val audioStreams = info.audioStreams
                 if (audioStreams.isNotEmpty()) {
                     val best = audioStreams.maxByOrNull { it.averageBitrate } ?: audioStreams.first()
-                    val url = best.url ?: best.content
+                    val url = best.content ?: best.url
                     if (!url.isNullOrBlank()) return@withContext url
                 }
 
-                // Fallback: video streams containing audio track (FFmpeg easily extracts audio)
                 val videoStreams = info.videoStreams
                 if (videoStreams.isNotEmpty()) {
                     val bestVid = videoStreams.firstOrNull()
-                    val url = bestVid?.url ?: bestVid?.content
+                    val url = bestVid?.content ?: bestVid?.url
                     if (!url.isNullOrBlank()) return@withContext url
                 }
             } catch (e: Exception) {
                 lastEx = e
-                kotlinx.coroutines.delay(400L * attempt)
+                kotlinx.coroutines.delay(350L * attempt)
             }
         }
-        throw lastEx ?: IllegalStateException("No streams found for $youtubeUrl")
+        if (lastEx != null) {
+            android.util.Log.w("YouTubeMusicExtractor", "Direct NewPipe fallback failed: ${lastEx.message}")
+        }
+        null
     }
 
     suspend fun getBestAudioStream(youtubeUrl: String): AudioStream = withContext(Dispatchers.IO) {

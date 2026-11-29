@@ -40,4 +40,31 @@ class PlayStatsLogicTest {
 
         assertEquals(listOf("Workout", "Focus", "Late Night"), history.map { it.name })
     }
+
+    @Test
+    fun `mostRepeatedTracks upgrades previously streamed track when downloaded offline copy exists`() {
+        val streamed = TrackMetadata(
+            title = "Midnight (Official Audio)",
+            artists = listOf("Nova - Topic"),
+            sourceUrl = "https://www.youtube.com/watch?v=abc12345678",
+            sourceId = "abc12345678",
+            sourceProvider = "youtube",
+            youtubeId = "abc12345678"
+        )
+        val offline = TrackMetadata(
+            title = "Midnight",
+            artists = listOf("Nova"),
+            sourceUrl = "/music/Midnight.mp3",
+            sourceId = "/music/Midnight.mp3",
+            sourceProvider = "local"
+        )
+
+        var counts = emptyMap<String, PlayStatEntry>()
+        counts = PlayStatsLogic.recordTrackPlay(counts, streamed, nowMs = 100L)
+        counts = PlayStatsLogic.recordTrackPlay(counts, streamed, nowMs = 200L)
+
+        val repeated = PlayStatsLogic.selectMostRepeated(counts, listOf(offline), minRepeats = 2)
+        assertEquals(1, repeated.size)
+        assertEquals("/music/Midnight.mp3", repeated.first().sourceUrl)
+    }
 }

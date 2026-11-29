@@ -9,14 +9,16 @@ import androidx.media3.common.MediaItem
 import androidx.media3.common.MediaMetadata
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
+import androidx.media3.datasource.DataSpec
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.source.ShuffleOrder
+import com.opentunes.app.core.library.LibraryRepository
+import com.opentunes.app.core.library.PlaylistCatalogLogic
 import com.opentunes.app.core.library.RecentlyPlayedManager
 import com.opentunes.app.core.models.TrackMetadata
-import com.opentunes.app.core.youtube.YouTubeMusicExtractor
+import com.opentunes.app.core.youtube.InnerTubeStreamResolver
 import com.opentunes.app.ui.components.FeedbackTone
 import com.opentunes.app.ui.components.LiquidFeedbackManager
-import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
@@ -25,8 +27,10 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
-import kotlinx.coroutines.withContext
+import kotlinx.coroutines.runBlocking
 import java.io.File
+import java.io.IOException
+import java.util.concurrent.ConcurrentHashMap
 
 enum class RepeatMode {
     OFF, ALL, ONE
@@ -90,9 +94,16 @@ private class DeterministicShuffleOrder(private val order: IntArray) : ShuffleOr
 }
 
 object MusicPlayerManager {
+    private const val STREAM_SCHEME = "opentunes"
+    private const val STREAM_HOST = "stream"
+
     private var player: ExoPlayer? = null
     private val scope = CoroutineScope(Dispatchers.Main.immediate)
     private var progressJob: Job? = null
+    private var preWarmJob: Job? = null
+    private val streamTrackRegistry = ConcurrentHashMap<String, TrackMetadata>()
+    private val forceRefreshNextKeys = ConcurrentHashMap<String, Boolean>()
+    private var lastRetriedStreamKey: String? = null
 
     private val _currentTrack = MutableStateFlow<TrackMetadata?>(null)
     val currentTrack = _currentTrack.asStateFlow()
@@ -193,15 +204,23 @@ object MusicPlayerManager {
                             ?: ShuffleSession.create(currentList.size, currentIdx)
                     }
                     suppressAutoTransitionSync = false
+                    lastRetriedStreamKey = null
                     RecentlyPlayedManager.recordPlayed(t, playlistName = _activePlaylistKey.value)
+                    schedulePreWarmNextTrack()
                 }
             }
 
             override fun onPlayerError(error: androidx.media3.common.PlaybackException) {
                 android.util.Log.e("MusicPlayerManager", "Player error: ${error.errorCodeName} (${error.message})", error)
-                player?.let { p ->
+                val p = player ?: return
+                val failedTrack = _currentTrack.value
+                val streamKey = failedTrack?.let { InnerTubeStreamResolver.canonicalKeyForTrack(it) }
+                if (failedTrack != null && streamKey != null && lastRetriedStreamKey != streamKey) {
+                    lastRetriedStreamKey = streamKey
+                    InnerTubeStreamResolver.invalidateTrack(failedTrack)
+                    forceRefreshNextKeys[streamKey] = true
                     try {
-                        val pos = p.currentPosition
+                        val pos = p.currentPosition.coerceAtLeast(0L)
                         val idx = p.currentMediaItemIndex
                         p.stop()
                         p.prepare()
@@ -210,8 +229,10 @@ object MusicPlayerManager {
                         }
                         p.play()
                     } catch (e: Exception) {
-                        android.util.Log.e("MusicPlayerManager", "Auto-recovery failed: ${e.message}", e)
+                        android.util.Log.e("MusicPlayerManager", "Stream auto-recovery failed: ${e.message}", e)
                     }
+                } else {
+                    LiquidFeedbackManager.show("Playback error — tap to retry", FeedbackTone.DESTRUCTIVE)
                 }
             }
         })
@@ -226,11 +247,54 @@ object MusicPlayerManager {
         }
     }
 
+    @OptIn(UnstableApi::class)
+    fun resolveDataSpec(uri: Uri, currentSpec: DataSpec): DataSpec {
+        if (uri.scheme != STREAM_SCHEME) return currentSpec
+        val streamKey = uri.getQueryParameter("key")?.takeIf { it.isNotBlank() } ?: return currentSpec
+        val track = streamTrackRegistry[streamKey]
+            ?: _queue.value.firstOrNull { InnerTubeStreamResolver.canonicalKeyForTrack(it) == streamKey }
+            ?: _currentTrack.value
+            ?: throw IOException("Missing stream metadata for $streamKey")
+
+        // Unified offline-first parity: prefer downloaded file whenever available
+        val offlinePath = LibraryRepository.findLocalMatch(track)?.sourceUrl
+        if (!offlinePath.isNullOrBlank()) {
+            val offlineFile = File(offlinePath)
+            if (offlineFile.exists()) {
+                return currentSpec.withUri(Uri.fromFile(offlineFile))
+            }
+        }
+
+        val force = forceRefreshNextKeys.remove(streamKey) == true
+        val resolved = runBlocking(Dispatchers.IO) {
+            InnerTubeStreamResolver.resolveAudioEntry(track, forceRefresh = force)
+        } ?: throw IOException("Unable to resolve live audio stream for ${track.title}")
+
+        return currentSpec.withUri(Uri.parse(resolved.streamUrl))
+    }
+
     private fun toMediaItem(t: TrackMetadata): MediaItem {
-        val localFile = File(t.sourceUrl ?: "")
-        val mediaUri = if (localFile.exists()) Uri.fromFile(localFile) else Uri.parse(t.sourceUrl ?: "")
+        val directLocal = t.sourceUrl?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() }
+        val offlineMatch = directLocal ?: LibraryRepository.findLocalMatch(t)?.sourceUrl
+            ?.takeIf { it.isNotBlank() }
+            ?.let(::File)
+            ?.takeIf { it.exists() }
+
+        val canonicalKey = InnerTubeStreamResolver.canonicalKeyForTrack(t)
+        val mediaUri = if (offlineMatch != null) {
+            Uri.fromFile(offlineMatch)
+        } else {
+            if (streamTrackRegistry.size > 512) streamTrackRegistry.clear()
+            streamTrackRegistry[canonicalKey] = t
+            Uri.Builder()
+                .scheme(STREAM_SCHEME)
+                .authority(STREAM_HOST)
+                .appendQueryParameter("key", canonicalKey)
+                .build()
+        }
+
         return MediaItem.Builder()
-            .setMediaId(t.sourceUrl ?: t.title)
+            .setMediaId(canonicalKey)
             .setUri(mediaUri)
             .setMediaMetadata(
                 MediaMetadata.Builder()
@@ -280,9 +344,7 @@ object MusicPlayerManager {
     }
 
     private fun tracksMatch(a: TrackMetadata, b: TrackMetadata): Boolean {
-        val urlMatch = !a.sourceUrl.isNullOrBlank() && a.sourceUrl == b.sourceUrl
-        val idMatch = !a.sourceId.isNullOrBlank() && a.sourceId == b.sourceId
-        return urlMatch || idMatch
+        return PlaylistCatalogLogic.sameTrackIdentity(a, b)
     }
 
     fun playTrack(
@@ -291,6 +353,7 @@ object MusicPlayerManager {
         fullPlaylist: List<TrackMetadata> = listOf(track),
         playlistKey: String? = null
     ) {
+        lastRetriedStreamKey = null
         val nextList = if (fullPlaylist.isNotEmpty()) fullPlaylist.toList() else listOf(track)
         val index = nextList.indexOfFirst { tracksMatch(it, track) }.coerceAtLeast(0)
 
@@ -310,53 +373,34 @@ object MusicPlayerManager {
         val p = player
         if (p != null) {
             applyPlaylistToPlayer(p, nextList, index)
+            schedulePreWarmNextTrack()
         } else {
             pendingPlaylist = nextList
             pendingIndex = index
             RecentlyPlayedManager.recordPlayed(nextList[index], playlistName = playlistKey)
+            schedulePreWarmNextTrack()
         }
     }
 
     fun resolveAndPlayNext(context: Context, track: TrackMetadata) {
         val appCtx = context.applicationContext
-        scope.launch {
-            val playable = resolvePlayableTrack(track)
-            if (playable != null) {
-                playNext(appCtx, playable)
-                LiquidFeedbackManager.show("Playing next", FeedbackTone.INFO)
-            } else {
-                LiquidFeedbackManager.show("Could not resolve audio stream", FeedbackTone.DESTRUCTIVE)
+        playNext(appCtx, track)
+        LiquidFeedbackManager.show("Playing next", FeedbackTone.INFO)
+        scope.launch(Dispatchers.IO) {
+            if (LibraryRepository.findLocalMatch(track) == null) {
+                InnerTubeStreamResolver.preWarmTrack(track)
             }
         }
     }
 
     fun resolveAndAddToQueue(context: Context, track: TrackMetadata) {
         val appCtx = context.applicationContext
-        scope.launch {
-            val playable = resolvePlayableTrack(track)
-            if (playable != null) {
-                addToQueue(appCtx, playable)
-                LiquidFeedbackManager.show("Added to queue", FeedbackTone.INFO)
-            } else {
-                LiquidFeedbackManager.show("Could not resolve audio stream", FeedbackTone.DESTRUCTIVE)
+        addToQueue(appCtx, track)
+        LiquidFeedbackManager.show("Added to queue", FeedbackTone.INFO)
+        scope.launch(Dispatchers.IO) {
+            if (LibraryRepository.findLocalMatch(track) == null) {
+                InnerTubeStreamResolver.resolveAudioEntry(track)
             }
-        }
-    }
-
-    private suspend fun resolvePlayableTrack(track: TrackMetadata): TrackMetadata? = withContext(Dispatchers.IO) {
-        val src = track.sourceUrl
-        if (!src.isNullOrBlank() && File(src).exists()) {
-            return@withContext track
-        }
-        val ytUrl = track.youtubeUrl ?: src ?: track.youtubeId?.let { "https://www.youtube.com/watch?v=$it" }
-        if (ytUrl.isNullOrBlank()) return@withContext null
-        try {
-            val streamUrl = YouTubeMusicExtractor.getStreamUrl(ytUrl)
-            track.copy(sourceUrl = streamUrl, youtubeUrl = ytUrl)
-        } catch (e: CancellationException) {
-            throw e
-        } catch (_: Exception) {
-            null
         }
     }
 
@@ -378,6 +422,7 @@ object MusicPlayerManager {
                 val safeIdx = result.insertedAtIndex.coerceIn(0, p.mediaItemCount)
                 p.addMediaItem(safeIdx, toMediaItem(track))
                 applyShuffleOrderToPlayer(p)
+                schedulePreWarmNextTrack()
             } ?: run {
                 pendingPlaylist = result.newState.tracks
                 pendingIndex = result.newState.currentIndex
@@ -402,6 +447,7 @@ object MusicPlayerManager {
             player?.let { p ->
                 p.addMediaItem(toMediaItem(track))
                 applyShuffleOrderToPlayer(p)
+                schedulePreWarmNextTrack()
             } ?: run {
                 pendingPlaylist = result.newState.tracks
                 pendingIndex = result.newState.currentIndex
@@ -453,16 +499,16 @@ object MusicPlayerManager {
     fun syncPlaylistOrder(playlistKey: String, orderedTracks: List<TrackMetadata>) {
         if (_activePlaylistKey.value != playlistKey || orderedTracks.isEmpty()) return
         scope.launch {
-            val currentPath = _currentTrack.value?.sourceUrl ?: return@launch
-            val newIdx = orderedTracks.indexOfFirst { it.sourceUrl == currentPath }
+            val current = _currentTrack.value ?: return@launch
+            val newIdx = orderedTracks.indexOfFirst { tracksMatch(it, current) }
             if (newIdx < 0) return@launch
 
             val p = player
             if (p != null && p.mediaItemCount == _queue.value.size) {
                 val working = _queue.value.toMutableList()
                 for (targetIdx in orderedTracks.indices) {
-                    val desiredKey = orderedTracks[targetIdx].sourceUrl
-                    val currentPosIdx = working.indexOfFirst { it.sourceUrl == desiredKey }
+                    val desired = orderedTracks[targetIdx]
+                    val currentPosIdx = working.indexOfFirst { tracksMatch(it, desired) }
                     if (currentPosIdx >= 0 && currentPosIdx != targetIdx) {
                         val item = working.removeAt(currentPosIdx)
                         working.add(targetIdx, item)
@@ -676,6 +722,7 @@ object MusicPlayerManager {
         player?.let { p ->
             p.shuffleModeEnabled = nextShuffle
             applyShuffleOrderToPlayer(p)
+            schedulePreWarmNextTrack()
         }
 
         if (nextShuffle && _currentTrack.value == null && !availableTracks.isNullOrEmpty() && context != null) {
@@ -692,6 +739,34 @@ object MusicPlayerManager {
         }
         _repeatMode.value = nextMode
         player?.repeatMode = toExoRepeatMode(nextMode)
+        schedulePreWarmNextTrack()
+    }
+
+    private fun schedulePreWarmNextTrack() {
+        preWarmJob?.cancel()
+        val list = _queue.value
+        val currentIdx = _currentQueueIndex.value
+        if (list.isEmpty() || currentIdx !in list.indices) return
+
+        val nextIdx = if (_isShuffle.value) {
+            shuffleSession?.peekNextIndex(repeatAll = _repeatMode.value == RepeatMode.ALL)
+        } else {
+            when {
+                currentIdx + 1 < list.size -> currentIdx + 1
+                _repeatMode.value == RepeatMode.ALL -> 0
+                else -> null
+            }
+        } ?: return
+
+        val nextTrack = list.getOrNull(nextIdx) ?: return
+        val src = nextTrack.sourceUrl
+        if (!src.isNullOrBlank() && File(src).exists()) return
+        if (LibraryRepository.findLocalMatch(nextTrack) != null) return
+
+        preWarmJob = scope.launch(Dispatchers.IO) {
+            delay(280L)
+            InnerTubeStreamResolver.preWarmTrack(nextTrack)
+        }
     }
 
     private fun toExoRepeatMode(mode: RepeatMode): Int {

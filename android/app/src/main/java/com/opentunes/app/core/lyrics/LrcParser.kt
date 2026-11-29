@@ -27,6 +27,9 @@ object LrcParser {
     private val inlineWordTagRegex = Regex("<(\\d{1,3}):(\\d{2})(?:[.:](\\d{1,3}))?>")
     private val offsetRegex = Regex("^\\[offset:([+-]?\\d+)\\]$", RegexOption.IGNORE_CASE)
     private val metadataTagRegex = Regex("^\\[[a-z]{1,12}:.*\\]$", RegexOption.IGNORE_CASE)
+    private val whitespaceRegex = Regex("\\s+")
+    private val leadingTrackNumberRegex = Regex("^\\d+\\s*-\\s*")
+    private val nonAlnumRegex = Regex("[^a-z0-9]")
 
     fun parse(rawContent: String?): ParsedLyrics {
         if (rawContent.isNullOrBlank()) {
@@ -183,7 +186,7 @@ object LrcParser {
         startMs: Long,
         nextLineStartMs: Long?
     ): List<LyricWord> {
-        val rawTokens = text.trim().split(Regex("\\s+")).filter { it.isNotEmpty() }
+        val rawTokens = text.trim().split(whitespaceRegex).filter { it.isNotEmpty() }
         if (rawTokens.isEmpty()) return emptyList()
 
         val defaultSpanMs = (rawTokens.size * 440L + 750L).coerceIn(1_400L, 5_600L)
@@ -271,7 +274,7 @@ object LrcParser {
         lrcCandidates.firstOrNull { it.nameWithoutExtension.equals(audioStem, ignoreCase = true) }
             ?.let { return it }
 
-        val strippedAudioStem = audioStem.replace(Regex("^\\d+\\s*-\\s*"), "")
+        val strippedAudioStem = audioStem.replace(leadingTrackNumberRegex, "")
         val normalizedAudio = normalizeKey(strippedAudioStem)
         val normalizedAudioWithSeq = normalizeKey(audioStem)
 
@@ -288,7 +291,7 @@ object LrcParser {
 
         for (target in candidateTargets) {
             lrcCandidates.firstOrNull { lrc ->
-                val normLrc = normalizeKey(lrc.nameWithoutExtension.replace(Regex("^\\d+\\s*-\\s*"), ""))
+                val normLrc = normalizeKey(lrc.nameWithoutExtension.replace(leadingTrackNumberRegex, ""))
                 normLrc == target || normLrc.contains(target)
             }?.let { return it }
         }
@@ -297,6 +300,6 @@ object LrcParser {
     }
 
     private fun normalizeKey(raw: String): String {
-        return raw.lowercase().replace(Regex("[^a-z0-9]"), "")
+        return raw.lowercase().replace(nonAlnumRegex, "")
     }
 }

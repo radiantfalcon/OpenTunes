@@ -36,6 +36,7 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.ArrowBack
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
 import androidx.compose.material.icons.rounded.Edit
@@ -81,10 +82,13 @@ import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.opentunes.app.core.config.AppConfig
 import com.opentunes.app.core.library.LibraryRepository
+import com.opentunes.app.core.library.PlaylistCatalogLogic
 import com.opentunes.app.core.library.PlaylistOrderLogic
 import com.opentunes.app.core.library.PlaylistOrderStore
+import com.opentunes.app.core.library.UserPlaylistStore
 import com.opentunes.app.core.models.TrackMetadata
 import com.opentunes.app.service.MusicPlayerManager
+import com.opentunes.app.ui.components.CreatePlaylistSheet
 import com.opentunes.app.ui.components.FeedbackTone
 import com.opentunes.app.ui.components.LiquidFeedbackManager
 import com.opentunes.app.ui.components.TrackActionSheet
@@ -117,6 +121,7 @@ fun LibraryScreen(
     val downloadedTracks by LibraryRepository.tracks.collectAsState()
     val isScanning by LibraryRepository.isScanning.collectAsState()
     val orderRevision by PlaylistOrderStore.revision.collectAsState()
+    val userPlaylists by UserPlaylistStore.playlists.collectAsState()
 
     val currentPlayingTrack by MusicPlayerManager.currentTrack.collectAsState()
     val isPlaying by MusicPlayerManager.isPlaying.collectAsState()
@@ -127,6 +132,7 @@ fun LibraryScreen(
 
     var activeGallery by remember { mutableStateOf<ActiveGallerySelection?>(null) }
     var actionTargetTrack by remember { mutableStateOf<TrackMetadata?>(null) }
+    var showCreatePlaylist by remember { mutableStateOf(false) }
     var isEditMode by remember { mutableStateOf(false) }
     var editableTracks by remember { mutableStateOf<List<TrackMetadata>>(emptyList()) }
 
@@ -143,22 +149,13 @@ fun LibraryScreen(
         editableTracks = emptyList()
     }
 
-    val baseDir = remember(options.outputDir) {
-        File(options.outputDir).canonicalFile
-    }
-
-    val playlistGroups = remember(downloadedTracks, baseDir, orderRevision) {
-        val groups = linkedMapOf<String, MutableList<TrackMetadata>>()
-        for (t in downloadedTracks) {
-            val f = t.sourceUrl?.let { File(it).canonicalFile }
-            val parent = f?.parentFile
-            if (parent != null && !parent.absolutePath.equals(baseDir.absolutePath, ignoreCase = true)) {
-                groups.getOrPut(parent.name) { mutableListOf() }.add(t)
-            }
-        }
-        groups.mapValues { (name, rawList) ->
-            PlaylistOrderStore.applyOrder(name, rawList)
-        }.filterValues { it.isNotEmpty() }
+    val playlistGroups = remember(downloadedTracks, options.outputDir, userPlaylists, orderRevision) {
+        PlaylistCatalogLogic.mergePlaylists(
+            downloadedTracks = downloadedTracks,
+            baseOutputDir = options.outputDir,
+            userPlaylists = userPlaylists,
+            applyOrder = { name, rawList -> PlaylistOrderStore.applyOrder(name, rawList) }
+        )
     }
 
     LaunchedEffect(requestedPlaylistName, playlistGroups, isScanning) {
@@ -291,12 +288,15 @@ fun LibraryScreen(
                             }
 
                             val count = downloadedTracks.size
-                            if (count > 0) {
-                                val plCount = playlistGroups.size
-                                val subtitle = if (plCount > 0) {
-                                    "$plCount ${if (plCount == 1) "playlist" else "playlists"}, $count ${if (count == 1) "track" else "tracks"}"
-                                } else {
-                                    "$count downloaded ${if (count == 1) "track" else "tracks"}"
+                            val plCount = playlistGroups.size
+                            if (count > 0 || plCount > 0) {
+                                val subtitle = when {
+                                    plCount > 0 && count > 0 ->
+                                        "$plCount ${if (plCount == 1) "playlist" else "playlists"}, $count ${if (count == 1) "track" else "tracks"}"
+                                    plCount > 0 ->
+                                        "$plCount ${if (plCount == 1) "playlist" else "playlists"}"
+                                    else ->
+                                        "$count downloaded ${if (count == 1) "track" else "tracks"}"
                                 }
                                 Text(
                                     text = subtitle,
@@ -306,21 +306,34 @@ fun LibraryScreen(
                             }
                         }
 
-                        IconButton(
-                            onClick = { LibraryRepository.rescan(force = true) },
-                            enabled = !isScanning,
-                            modifier = Modifier.size(48.dp)
-                        ) {
-                            Icon(
-                                imageVector = Icons.Rounded.Refresh,
-                                contentDescription = "Rescan library",
-                                tint = if (isScanning) accent else TextSecondary
-                            )
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            IconButton(
+                                onClick = { showCreatePlaylist = true },
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Add,
+                                    contentDescription = "Create new playlist",
+                                    tint = accent
+                                )
+                            }
+
+                            IconButton(
+                                onClick = { LibraryRepository.rescan(force = true) },
+                                enabled = !isScanning,
+                                modifier = Modifier.size(48.dp)
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Refresh,
+                                    contentDescription = "Rescan library",
+                                    tint = if (isScanning) accent else TextSecondary
+                                )
+                            }
                         }
                     }
                 }
 
-                if (downloadedTracks.isEmpty()) {
+                if (downloadedTracks.isEmpty() && playlistGroups.isEmpty()) {
                     item {
                         DarkPanelSurface(
                             modifier = Modifier
@@ -335,7 +348,7 @@ fun LibraryScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text(
-                                    text = if (isScanning) "Scanning music library..." else "No downloaded music yet",
+                                    text = if (isScanning) "Scanning music library..." else "No music in library yet",
                                     color = TextPrimary,
                                     fontSize = 17.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -344,7 +357,7 @@ fun LibraryScreen(
                                 if (!isScanning) {
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
-                                        text = "Tracks you download from the Download tab appear here automatically.",
+                                        text = "Download tracks from Download or tap + above to create a playlist.",
                                         color = TextSecondary,
                                         fontSize = 13.sp,
                                         textAlign = TextAlign.Center
@@ -357,7 +370,7 @@ fun LibraryScreen(
                     if (playlistGroups.isNotEmpty()) {
                         item {
                             Text(
-                                text = "Downloaded playlists",
+                                text = "Playlists",
                                 color = TextSecondary,
                                 fontSize = 13.sp,
                                 fontWeight = FontWeight.SemiBold,
@@ -370,7 +383,8 @@ fun LibraryScreen(
                         items(playlistGroups.entries.toList(), key = { it.key }) { entry ->
                             PlaylistCard(
                                 name = entry.key,
-                                tracks = entry.value,
+                                tracks = entry.value.tracks,
+                                coverUrls = entry.value.coverUrls,
                                 onClick = {
                                     isEditMode = false
                                     activeGallery = ActiveGallerySelection.Playlist(entry.key)
@@ -378,30 +392,34 @@ fun LibraryScreen(
                             )
                         }
 
-                        item {
-                            Spacer(modifier = Modifier.height(14.dp))
+                        if (downloadedTracks.isNotEmpty()) {
+                            item {
+                                Spacer(modifier = Modifier.height(14.dp))
+                            }
                         }
                     }
 
-                    item {
-                        Text(
-                            text = "All music",
-                            color = TextSecondary,
-                            fontSize = 13.sp,
-                            fontWeight = FontWeight.SemiBold,
-                            modifier = Modifier
-                                .padding(bottom = 10.dp)
-                                .semantics { heading() }
-                        )
+                    if (downloadedTracks.isNotEmpty()) {
+                        item {
+                            Text(
+                                text = "All music",
+                                color = TextSecondary,
+                                fontSize = 13.sp,
+                                fontWeight = FontWeight.SemiBold,
+                                modifier = Modifier
+                                    .padding(bottom = 10.dp)
+                                    .semantics { heading() }
+                            )
 
-                        AllSongsCollageCard(
-                            allTracks = downloadedTracks,
-                            accent = accent,
-                            onClick = {
-                                isEditMode = false
-                                activeGallery = ActiveGallerySelection.AllSongs
-                            }
-                        )
+                            AllSongsCollageCard(
+                                allTracks = downloadedTracks,
+                                accent = accent,
+                                onClick = {
+                                    isEditMode = false
+                                    activeGallery = ActiveGallerySelection.AllSongs
+                                }
+                            )
+                        }
                     }
                 }
             }
@@ -448,7 +466,7 @@ fun LibraryScreen(
             val playlistKey = (gallery as? ActiveGallerySelection.Playlist)?.name
             val liveTracks = remember(gallery, downloadedTracks, playlistGroups) {
                 when (gallery) {
-                    is ActiveGallerySelection.Playlist -> playlistGroups[gallery.name].orEmpty()
+                    is ActiveGallerySelection.Playlist -> playlistGroups[gallery.name]?.tracks.orEmpty()
                     ActiveGallerySelection.AllSongs -> downloadedTracks
                 }
             }
@@ -545,6 +563,7 @@ fun LibraryScreen(
                                         } else {
                                             if (playlistKey != null) {
                                                 PlaylistOrderStore.saveOrder(playlistKey, editableTracks)
+                                                UserPlaylistStore.saveOrderIfCustomPlaylist(playlistKey, editableTracks)
                                                 MusicPlayerManager.syncPlaylistOrder(playlistKey, editableTracks)
                                             }
                                             isEditMode = false
@@ -614,7 +633,11 @@ fun LibraryScreen(
                             shape = RoundedCornerShape(22.dp)
                         ) {
                             Text(
-                                text = "No tracks remain in this view.",
+                                text = if (isPlaylistContext) {
+                                    "No tracks in this playlist yet. Add songs via Download -> ⋮ -> Add to playlist."
+                                } else {
+                                    "No tracks remain in this view."
+                                },
                                 color = TextSecondary,
                                 fontSize = 14.sp,
                                 modifier = Modifier.padding(20.dp)
@@ -691,7 +714,24 @@ fun LibraryScreen(
         TrackActionSheet(
             track = target,
             playlistName = playlistName,
+            allowDelete = !target.sourceUrl.isNullOrBlank() && File(target.sourceUrl).exists(),
             onDismiss = { actionTargetTrack = null }
+        )
+    }
+
+    if (showCreatePlaylist) {
+        CreatePlaylistSheet(
+            existingNames = playlistGroups.keys,
+            onCreate = { title ->
+                val created = UserPlaylistStore.createPlaylist(title)
+                if (created != null) {
+                    LiquidFeedbackManager.show("Created \"$created\"", FeedbackTone.SUCCESS)
+                    true
+                } else {
+                    false
+                }
+            },
+            onDismiss = { showCreatePlaylist = false }
         )
     }
 }
@@ -700,11 +740,12 @@ fun LibraryScreen(
 fun PlaylistCard(
     name: String,
     tracks: List<TrackMetadata>,
+    coverUrls: List<String> = emptyList(),
     onClick: () -> Unit
 ) {
     val context = LocalContext.current
-    val firstCover = remember(tracks) {
-        tracks.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl
+    val firstCover = remember(tracks, coverUrls) {
+        coverUrls.firstOrNull { it.isNotBlank() } ?: tracks.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl
     }
     val coverRequest = remember(firstCover, context) {
         firstCover?.let { ImageRequest.Builder(context).data(it).size(180).build() }
@@ -769,8 +810,13 @@ fun PlaylistCard(
                     overflow = TextOverflow.Ellipsis
                 )
                 Spacer(modifier = Modifier.height(3.dp))
+                val countText = when {
+                    tracks.isEmpty() -> "Empty playlist"
+                    tracks.size == 1 -> "1 track"
+                    else -> "${tracks.size} tracks"
+                }
                 Text(
-                    text = if (tracks.size == 1) "1 downloaded track" else "${tracks.size} downloaded tracks",
+                    text = countText,
                     color = TextSecondary,
                     fontSize = 12.sp,
                     maxLines = 1

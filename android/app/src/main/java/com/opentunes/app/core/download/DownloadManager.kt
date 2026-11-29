@@ -518,7 +518,7 @@ object DownloadManager {
                                 chunkResp.close()
                                 if (chunkResp.code == 403 || chunkResp.code == 410) {
                                     try {
-                                        val newUrl = YouTubeMusicExtractor.getStreamUrl(candUrl)
+                                        val newUrl = YouTubeMusicExtractor.getStreamUrl(candUrl, forceRefresh = true)
                                         if (newUrl.isNotBlank()) streamUrl = newUrl
                                     } catch (_: Exception) {}
                                 }
@@ -591,9 +591,8 @@ object DownloadManager {
                             resp.close()
                             if (resp.code == 403 || resp.code == 410) {
                                 try {
-                                    val refreshed = YouTubeMusicExtractor.getBestAudioStream(candUrl)
-                                    val newUrl = refreshed.url ?: refreshed.content
-                                    if (!newUrl.isNullOrBlank()) streamUrl = newUrl
+                                    val newUrl = YouTubeMusicExtractor.getStreamUrl(candUrl, forceRefresh = true)
+                                    if (newUrl.isNotBlank()) streamUrl = newUrl
                                 } catch (_: Exception) {}
                             }
                             delay(500L * fallbackAttempt)

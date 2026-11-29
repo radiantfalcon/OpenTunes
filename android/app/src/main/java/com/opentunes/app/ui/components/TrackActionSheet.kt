@@ -5,6 +5,7 @@ import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -12,31 +13,49 @@ import androidx.compose.foundation.interaction.MutableInteractionSource
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.KeyboardActions
+import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.PlaylistAdd
+import androidx.compose.material.icons.automirrored.rounded.PlaylistAddCheck
 import androidx.compose.material.icons.automirrored.rounded.PlaylistPlay
+import androidx.compose.material.icons.automirrored.rounded.QueueMusic
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.CheckCircle
 import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Download
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.PlaylistRemove
+import androidx.compose.material.icons.rounded.RadioButtonUnchecked
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.ModalBottomSheet
+import androidx.compose.material3.OutlinedButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -55,11 +74,15 @@ import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.liveRegion
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
+import coil.request.ImageRequest
 import com.opentunes.app.core.library.LibraryRepository
+import com.opentunes.app.core.library.PlaylistCatalogLogic
+import com.opentunes.app.core.library.ResolvedPlaylist
 import com.opentunes.app.core.models.TrackMetadata
 import com.opentunes.app.service.MusicPlayerManager
 import com.opentunes.app.ui.theme.CrimsonAlert
@@ -67,12 +90,20 @@ import com.opentunes.app.ui.theme.DarkCardElevated
 import com.opentunes.app.ui.theme.HairlineDivider
 import com.opentunes.app.ui.theme.LocalOpenTunesAccent
 import com.opentunes.app.ui.theme.LocalReducedMotion
+import com.opentunes.app.ui.theme.OnAccent
 import com.opentunes.app.ui.theme.PanelBorderStrong
+import com.opentunes.app.ui.theme.PanelBorderSubtle
 import com.opentunes.app.ui.theme.TextPrimary
 import com.opentunes.app.ui.theme.TextSecondary
+import com.opentunes.app.ui.theme.TextTertiary
 import com.opentunes.app.ui.theme.bouncyPress
 import kotlinx.coroutines.launch
 import java.io.File
+
+enum class PlaylistPickerMode {
+    ADD_ONLY,
+    ADD_AND_DOWNLOAD
+}
 
 @Composable
 fun TrackActionSheet(
@@ -410,5 +441,645 @@ private fun ActionSheetRow(
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium
         )
+    }
+}
+
+/**
+ * Crisp solid dark 3-dot sheet strictly for searched single songs:
+ * Download | Add to playlist | Add to playlist and download (NO Liquid Glass).
+ */
+@Composable
+fun SearchTrackActionSheet(
+    track: TrackMetadata,
+    onDismiss: () -> Unit,
+    onDownload: () -> Unit,
+    onAddToPlaylist: () -> Unit,
+    onAddToPlaylistAndDownload: () -> Unit
+) {
+    val context = LocalContext.current
+    val accent = LocalOpenTunesAccent.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val coverReq = remember(track.coverUrl, context) {
+        track.coverUrl?.takeIf { it.isNotBlank() }?.let {
+            ImageRequest.Builder(context).data(it).size(160).build()
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color.Transparent,
+        dragHandle = null
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 12.dp)
+                .clip(RoundedCornerShape(28.dp))
+                .background(DarkCardElevated)
+                .border(0.9.dp, PanelBorderStrong, RoundedCornerShape(28.dp))
+                .padding(top = 10.dp, bottom = 10.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .width(38.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.28f))
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 18.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(52.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF1D2230))
+                        .border(0.8.dp, Color.White.copy(alpha = 0.18f), RoundedCornerShape(12.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    if (coverReq != null) {
+                        AsyncImage(
+                            model = coverReq,
+                            contentDescription = "${track.title} artwork",
+                            modifier = Modifier.fillMaxSize(),
+                            contentScale = ContentScale.Crop
+                        )
+                    } else {
+                        Icon(
+                            imageVector = Icons.Rounded.MusicNote,
+                            contentDescription = null,
+                            tint = TextSecondary,
+                            modifier = Modifier.size(22.dp)
+                        )
+                    }
+                }
+
+                Spacer(modifier = Modifier.width(14.dp))
+
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = track.title,
+                        color = TextPrimary,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                    Spacer(modifier = Modifier.height(2.dp))
+                    Text(
+                        text = track.artistStr,
+                        color = TextSecondary,
+                        fontSize = 13.sp,
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis
+                    )
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp)
+                    .height(0.6.dp)
+                    .background(HairlineDivider)
+            )
+
+            Spacer(modifier = Modifier.height(6.dp))
+
+            ActionSheetRow(
+                icon = Icons.Rounded.Download,
+                label = "Download",
+                tint = accent,
+                onClick = onDownload
+            )
+            ActionSheetRow(
+                icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                label = "Add to playlist",
+                tint = TextPrimary,
+                onClick = onAddToPlaylist
+            )
+            ActionSheetRow(
+                icon = Icons.AutoMirrored.Rounded.PlaylistAddCheck,
+                label = "Add to playlist and download",
+                tint = accent,
+                onClick = onAddToPlaylistAndDownload
+            )
+        }
+    }
+}
+
+/**
+ * Clean solid dark Playlist Picker supporting multi-select playlists, inline playlist creation,
+ * and automatic fallback to All Downloaded Songs when no playlist is picked in ADD_AND_DOWNLOAD mode.
+ */
+@Composable
+fun PlaylistPickerSheet(
+    track: TrackMetadata,
+    mode: PlaylistPickerMode,
+    playlists: List<ResolvedPlaylist>,
+    onCreatePlaylist: (String) -> String?,
+    onConfirm: (selectedPlaylists: List<String>) -> Unit,
+    onDismiss: () -> Unit
+) {
+    val context = LocalContext.current
+    val accent = LocalOpenTunesAccent.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    val selectedNames = remember { mutableStateListOf<String>() }
+    var showCreateInline by remember { mutableStateOf(false) }
+    var newTitle by remember { mutableStateOf("") }
+    var createError by remember { mutableStateOf<String?>(null) }
+
+    val existingNames = remember(playlists) { playlists.map { it.name } }
+
+    fun submitCreateInline() {
+        val validated = PlaylistCatalogLogic.validatePlaylistTitle(newTitle, existingNames)
+        if (validated == null) {
+            createError = if (newTitle.trim().isEmpty()) {
+                "Enter a playlist name"
+            } else {
+                "Playlist already exists"
+            }
+            return
+        }
+        val createdName = onCreatePlaylist(validated)
+        if (createdName != null) {
+            if (selectedNames.none { it.equals(createdName, ignoreCase = true) }) {
+                selectedNames.add(createdName)
+            }
+            newTitle = ""
+            createError = null
+            showCreateInline = false
+        } else {
+            createError = "Could not create playlist"
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color.Transparent,
+        dragHandle = null
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 12.dp)
+                .clip(RoundedCornerShape(28.dp))
+                .background(DarkCardElevated)
+                .border(0.9.dp, PanelBorderStrong, RoundedCornerShape(28.dp))
+                .padding(top = 10.dp, bottom = 14.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .width(38.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.28f))
+            )
+
+            Spacer(modifier = Modifier.height(14.dp))
+
+            Column(modifier = Modifier.padding(horizontal = 18.dp)) {
+                Text(
+                    text = if (mode == PlaylistPickerMode.ADD_AND_DOWNLOAD) {
+                        "Add to playlist & download"
+                    } else {
+                        "Add to playlist"
+                    },
+                    color = TextPrimary,
+                    fontSize = 18.sp,
+                    fontWeight = FontWeight.Bold
+                )
+                Spacer(modifier = Modifier.height(2.dp))
+                Text(
+                    text = if (mode == PlaylistPickerMode.ADD_AND_DOWNLOAD) {
+                        "${track.title} — pick playlists, or skip to save to All downloaded songs."
+                    } else {
+                        "${track.title} — streamable inside selected playlists without downloading."
+                    },
+                    color = TextSecondary,
+                    fontSize = 12.sp,
+                    maxLines = 2,
+                    overflow = TextOverflow.Ellipsis
+                )
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            // Inline + Create new playlist row
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 12.dp)
+                    .clip(RoundedCornerShape(14.dp))
+                    .clickable(
+                        interactionSource = remember { MutableInteractionSource() },
+                        indication = LocalIndication.current,
+                        role = Role.Button,
+                        onClick = { showCreateInline = !showCreateInline }
+                    )
+                    .padding(horizontal = 10.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(CircleShape)
+                        .background(accent.copy(alpha = 0.18f)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Add,
+                        contentDescription = null,
+                        tint = accent,
+                        modifier = Modifier.size(20.dp)
+                    )
+                }
+                Spacer(modifier = Modifier.width(12.dp))
+                Text(
+                    text = "Create new playlist",
+                    color = accent,
+                    fontSize = 14.sp,
+                    fontWeight = FontWeight.SemiBold
+                )
+            }
+
+            if (showCreateInline) {
+                Column(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .padding(horizontal = 16.dp, vertical = 6.dp),
+                    verticalArrangement = Arrangement.spacedBy(8.dp)
+                ) {
+                    Row(
+                        modifier = Modifier.fillMaxWidth(),
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(8.dp)
+                    ) {
+                        OutlinedTextField(
+                            value = newTitle,
+                            onValueChange = {
+                                newTitle = it
+                                createError = null
+                            },
+                            placeholder = {
+                                Text("Playlist name", color = TextTertiary, fontSize = 14.sp)
+                            },
+                            singleLine = true,
+                            isError = createError != null,
+                            modifier = Modifier.weight(1f),
+                            shape = RoundedCornerShape(14.dp),
+                            colors = OutlinedTextFieldDefaults.colors(
+                                focusedBorderColor = accent,
+                                unfocusedBorderColor = PanelBorderSubtle,
+                                focusedTextColor = TextPrimary,
+                                unfocusedTextColor = TextPrimary,
+                                cursorColor = accent
+                            ),
+                            keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                            keyboardActions = KeyboardActions(onDone = { submitCreateInline() })
+                        )
+                        Button(
+                            onClick = { submitCreateInline() },
+                            shape = CircleShape,
+                            colors = ButtonDefaults.buttonColors(
+                                containerColor = accent,
+                                contentColor = OnAccent
+                            ),
+                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                        ) {
+                            Text("Create", fontWeight = FontWeight.Bold, fontSize = 13.sp)
+                        }
+                    }
+                    if (createError != null) {
+                        Text(
+                            text = createError!!,
+                            color = CrimsonAlert,
+                            fontSize = 12.sp
+                        )
+                    }
+                }
+            }
+
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 6.dp)
+                    .height(0.6.dp)
+                    .background(HairlineDivider)
+            )
+
+            LazyColumn(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .heightIn(max = 260.dp),
+                contentPadding = PaddingValues(horizontal = 12.dp, vertical = 4.dp)
+            ) {
+                if (mode == PlaylistPickerMode.ADD_AND_DOWNLOAD) {
+                    item(key = "__none_all_songs__") {
+                        val noPlaylistSelected = selectedNames.isEmpty()
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 52.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = LocalIndication.current,
+                                    role = Role.Button,
+                                    onClick = { selectedNames.clear() }
+                                )
+                                .padding(horizontal = 10.dp, vertical = 10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF1F2737)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                Icon(
+                                    imageVector = Icons.Rounded.Download,
+                                    contentDescription = null,
+                                    tint = if (noPlaylistSelected) accent else TextSecondary,
+                                    modifier = Modifier.size(20.dp)
+                                )
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = "None (All Downloaded Songs)",
+                                    color = TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold
+                                )
+                                Text(
+                                    text = "Download straight into All songs",
+                                    color = TextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            Icon(
+                                imageVector = if (noPlaylistSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                contentDescription = null,
+                                tint = if (noPlaylistSelected) accent else TextSecondary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+
+                if (playlists.isEmpty() && mode == PlaylistPickerMode.ADD_ONLY) {
+                    item(key = "__empty_playlists__") {
+                        Text(
+                            text = "No playlists yet. Tap Create new playlist above.",
+                            color = TextSecondary,
+                            fontSize = 13.sp,
+                            modifier = Modifier.padding(horizontal = 12.dp, vertical = 18.dp)
+                        )
+                    }
+                } else {
+                    items(playlists, key = { it.name }) { pl ->
+                        val isSelected = selectedNames.any { it.equals(pl.name, ignoreCase = true) }
+                        val firstCover = pl.coverUrls.firstOrNull()
+                        val coverRequest = remember(firstCover, context) {
+                            firstCover?.let { ImageRequest.Builder(context).data(it).size(120).build() }
+                        }
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .defaultMinSize(minHeight = 54.dp)
+                                .clip(RoundedCornerShape(14.dp))
+                                .clickable(
+                                    interactionSource = remember { MutableInteractionSource() },
+                                    indication = LocalIndication.current,
+                                    role = Role.Checkbox,
+                                    onClick = {
+                                        val existingIdx = selectedNames.indexOfFirst { it.equals(pl.name, ignoreCase = true) }
+                                        if (existingIdx >= 0) {
+                                            selectedNames.removeAt(existingIdx)
+                                        } else {
+                                            selectedNames.add(pl.name)
+                                        }
+                                    }
+                                )
+                                .padding(horizontal = 10.dp, vertical = 8.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Box(
+                                modifier = Modifier
+                                    .size(40.dp)
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(Color(0xFF1E2432)),
+                                contentAlignment = Alignment.Center
+                            ) {
+                                if (coverRequest != null) {
+                                    AsyncImage(
+                                        model = coverRequest,
+                                        contentDescription = null,
+                                        modifier = Modifier.fillMaxSize(),
+                                        contentScale = ContentScale.Crop
+                                    )
+                                } else {
+                                    Icon(
+                                        imageVector = Icons.AutoMirrored.Rounded.QueueMusic,
+                                        contentDescription = null,
+                                        tint = TextSecondary,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                }
+                            }
+                            Spacer(modifier = Modifier.width(12.dp))
+                            Column(modifier = Modifier.weight(1f)) {
+                                Text(
+                                    text = pl.name,
+                                    color = TextPrimary,
+                                    fontSize = 14.sp,
+                                    fontWeight = FontWeight.SemiBold,
+                                    maxLines = 1,
+                                    overflow = TextOverflow.Ellipsis
+                                )
+                                Text(
+                                    text = if (pl.tracks.size == 1) "1 track" else "${pl.tracks.size} tracks",
+                                    color = TextSecondary,
+                                    fontSize = 12.sp
+                                )
+                            }
+                            Icon(
+                                imageVector = if (isSelected) Icons.Rounded.CheckCircle else Icons.Rounded.RadioButtonUnchecked,
+                                contentDescription = if (isSelected) "Selected" else "Not selected",
+                                tint = if (isSelected) accent else TextSecondary,
+                                modifier = Modifier.size(22.dp)
+                            )
+                        }
+                    }
+                }
+            }
+
+            Spacer(modifier = Modifier.height(10.dp))
+
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = CircleShape,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Cancel", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+
+                val canConfirm = mode == PlaylistPickerMode.ADD_AND_DOWNLOAD || selectedNames.isNotEmpty()
+                val ctaLabel = when {
+                    mode == PlaylistPickerMode.ADD_AND_DOWNLOAD && selectedNames.isEmpty() -> "Download to All Songs"
+                    mode == PlaylistPickerMode.ADD_AND_DOWNLOAD -> "Download & Add (${selectedNames.size})"
+                    selectedNames.isEmpty() -> "Select Playlist"
+                    else -> "Add (${selectedNames.size})"
+                }
+                Button(
+                    onClick = { onConfirm(selectedNames.toList()) },
+                    enabled = canConfirm,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = accent,
+                        contentColor = OnAccent
+                    ),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(ctaLabel, fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
+    }
+}
+
+/**
+ * Clean solid dark modal sheet for creating a playlist directly from the Library tab.
+ */
+@Composable
+fun CreatePlaylistSheet(
+    existingNames: Collection<String>,
+    onCreate: (String) -> Boolean,
+    onDismiss: () -> Unit
+) {
+    val accent = LocalOpenTunesAccent.current
+    val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
+    var title by remember { mutableStateOf("") }
+    var errorMsg by remember { mutableStateOf<String?>(null) }
+
+    fun submit() {
+        val validated = PlaylistCatalogLogic.validatePlaylistTitle(title, existingNames)
+        if (validated == null) {
+            errorMsg = if (title.trim().isEmpty()) "Enter a playlist name" else "A playlist with this name already exists"
+            return
+        }
+        if (onCreate(validated)) {
+            onDismiss()
+        } else {
+            errorMsg = "Could not create playlist"
+        }
+    }
+
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        sheetState = sheetState,
+        containerColor = Color.Transparent,
+        dragHandle = null
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 12.dp)
+                .navigationBarsPadding()
+                .padding(bottom = 12.dp)
+                .clip(RoundedCornerShape(28.dp))
+                .background(DarkCardElevated)
+                .border(0.9.dp, PanelBorderStrong, RoundedCornerShape(28.dp))
+                .padding(horizontal = 18.dp, vertical = 14.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Box(
+                modifier = Modifier
+                    .align(Alignment.CenterHorizontally)
+                    .width(38.dp)
+                    .height(4.dp)
+                    .clip(CircleShape)
+                    .background(Color.White.copy(alpha = 0.28f))
+            )
+
+            Text(
+                text = "New playlist",
+                color = TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            OutlinedTextField(
+                value = title,
+                onValueChange = {
+                    title = it
+                    errorMsg = null
+                },
+                placeholder = { Text("Playlist title", color = TextTertiary, fontSize = 14.sp) },
+                singleLine = true,
+                isError = errorMsg != null,
+                modifier = Modifier.fillMaxWidth(),
+                shape = RoundedCornerShape(14.dp),
+                colors = OutlinedTextFieldDefaults.colors(
+                    focusedBorderColor = accent,
+                    unfocusedBorderColor = PanelBorderSubtle,
+                    focusedTextColor = TextPrimary,
+                    unfocusedTextColor = TextPrimary,
+                    cursorColor = accent
+                ),
+                keyboardOptions = KeyboardOptions(imeAction = ImeAction.Done),
+                keyboardActions = KeyboardActions(onDone = { submit() })
+            )
+
+            if (errorMsg != null) {
+                Text(text = errorMsg!!, color = CrimsonAlert, fontSize = 12.sp)
+            }
+
+            Row(
+                modifier = Modifier.fillMaxWidth(),
+                horizontalArrangement = Arrangement.spacedBy(10.dp, Alignment.End)
+            ) {
+                OutlinedButton(
+                    onClick = onDismiss,
+                    shape = CircleShape,
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Cancel", color = TextPrimary, fontSize = 13.sp, fontWeight = FontWeight.SemiBold)
+                }
+                Button(
+                    onClick = { submit() },
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(containerColor = accent, contentColor = OnAccent),
+                    modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text("Create playlist", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+            }
+        }
     }
 }

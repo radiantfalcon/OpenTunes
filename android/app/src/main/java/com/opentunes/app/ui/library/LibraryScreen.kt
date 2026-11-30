@@ -39,20 +39,31 @@ import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Add
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.ChevronRight
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Edit
+import androidx.compose.material.icons.rounded.MoreVert
 import androidx.compose.material.icons.rounded.MusicNote
 import androidx.compose.material.icons.rounded.Refresh
 import androidx.compose.material.icons.rounded.Shuffle
+import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.ExperimentalComposeUiApi
@@ -77,12 +88,15 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.window.Dialog
+import androidx.compose.ui.window.DialogProperties
 import androidx.compose.ui.zIndex
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
 import com.opentunes.app.core.config.AppConfig
 import com.opentunes.app.core.library.LibraryRepository
 import com.opentunes.app.core.library.PlaylistCatalogLogic
+import com.opentunes.app.core.library.PlaylistDeletionLogic
 import com.opentunes.app.core.library.PlaylistOrderLogic
 import com.opentunes.app.core.library.PlaylistOrderStore
 import com.opentunes.app.core.library.UserPlaylistStore
@@ -93,13 +107,20 @@ import com.opentunes.app.ui.components.FeedbackTone
 import com.opentunes.app.ui.components.LiquidFeedbackManager
 import com.opentunes.app.ui.components.TrackActionSheet
 import com.opentunes.app.ui.components.UnifiedSongRow
+import com.opentunes.app.ui.theme.CrimsonAlert
+import com.opentunes.app.ui.theme.DarkCardElevated
 import com.opentunes.app.ui.theme.DarkPanelSurface
 import com.opentunes.app.ui.theme.Glassmorphism
 import com.opentunes.app.ui.theme.LocalOpenTunesAccent
 import com.opentunes.app.ui.theme.LocalReducedMotion
+import com.opentunes.app.ui.theme.PanelBorderStrong
+import com.opentunes.app.ui.theme.PanelBorderSubtle
 import com.opentunes.app.ui.theme.TextPrimary
 import com.opentunes.app.ui.theme.TextSecondary
 import com.opentunes.app.ui.theme.bouncyPress
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
 import java.io.File
 
 private sealed class ActiveGallerySelection {
@@ -129,10 +150,13 @@ fun LibraryScreen(
 
     val accent = LocalOpenTunesAccent.current
     val reducedMotion = LocalReducedMotion.current
+    val scope = rememberCoroutineScope()
 
     var activeGallery by remember { mutableStateOf<ActiveGallerySelection?>(null) }
     var actionTargetTrack by remember { mutableStateOf<TrackMetadata?>(null) }
     var showCreatePlaylist by remember { mutableStateOf(false) }
+    var deleteTargetPlaylistName by remember { mutableStateOf<String?>(null) }
+    var isDeletingPlaylist by remember { mutableStateOf(false) }
     var isEditMode by remember { mutableStateOf(false) }
     var editableTracks by remember { mutableStateOf<List<TrackMetadata>>(emptyList()) }
 
@@ -388,6 +412,11 @@ fun LibraryScreen(
                                 onClick = {
                                     isEditMode = false
                                     activeGallery = ActiveGallerySelection.Playlist(entry.key)
+                                },
+                                onDeleteClick = {
+                                    if (!isDeletingPlaylist) {
+                                        deleteTargetPlaylistName = entry.key
+                                    }
                                 }
                             )
                         }
@@ -550,58 +579,81 @@ fun LibraryScreen(
                             }
                         }
 
-                        if (isPlaylistContext && liveTracks.isNotEmpty()) {
+                        if (isPlaylistContext) {
                             Row(
                                 verticalAlignment = Alignment.CenterVertically,
                                 horizontalArrangement = Arrangement.spacedBy(2.dp)
                             ) {
+                                if (liveTracks.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = {
+                                            if (!isEditMode) {
+                                                editableTracks = liveTracks
+                                                isEditMode = true
+                                            } else {
+                                                if (playlistKey != null) {
+                                                    PlaylistOrderStore.saveOrder(playlistKey, editableTracks)
+                                                    UserPlaylistStore.saveOrderIfCustomPlaylist(playlistKey, editableTracks)
+                                                    MusicPlayerManager.syncPlaylistOrder(playlistKey, editableTracks)
+                                                }
+                                                isEditMode = false
+                                                LiquidFeedbackManager.show("Playlist order saved", FeedbackTone.SUCCESS)
+                                            }
+                                        },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .semantics {
+                                                selected = isEditMode
+                                                stateDescription = if (isEditMode) "Editing" else "View"
+                                            }
+                                    ) {
+                                        Icon(
+                                            imageVector = if (isEditMode) Icons.Rounded.Check else Icons.Rounded.Edit,
+                                            contentDescription = if (isEditMode) "Save playlist order" else "Reorder playlist tracks",
+                                            tint = if (isEditMode) accent else TextSecondary,
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                    }
+                                }
+
                                 IconButton(
                                     onClick = {
-                                        if (!isEditMode) {
-                                            editableTracks = liveTracks
-                                            isEditMode = true
-                                        } else {
-                                            if (playlistKey != null) {
-                                                PlaylistOrderStore.saveOrder(playlistKey, editableTracks)
-                                                UserPlaylistStore.saveOrderIfCustomPlaylist(playlistKey, editableTracks)
-                                                MusicPlayerManager.syncPlaylistOrder(playlistKey, editableTracks)
-                                            }
-                                            isEditMode = false
-                                            LiquidFeedbackManager.show("Playlist order saved", FeedbackTone.SUCCESS)
+                                        if (playlistKey != null && !isDeletingPlaylist) {
+                                            deleteTargetPlaylistName = playlistKey
                                         }
                                     },
+                                    enabled = !isDeletingPlaylist,
                                     modifier = Modifier
                                         .size(48.dp)
                                         .clip(CircleShape)
-                                        .semantics {
-                                            selected = isEditMode
-                                            stateDescription = if (isEditMode) "Editing" else "View"
-                                        }
                                 ) {
                                     Icon(
-                                        imageVector = if (isEditMode) Icons.Rounded.Check else Icons.Rounded.Edit,
-                                        contentDescription = if (isEditMode) "Save playlist order" else "Reorder playlist tracks",
-                                        tint = if (isEditMode) accent else TextSecondary,
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Delete playlist",
+                                        tint = CrimsonAlert,
                                         modifier = Modifier.size(21.dp)
                                     )
                                 }
 
-                                IconButton(
-                                    onClick = { MusicPlayerManager.toggleShuffle(context, liveTracks) },
-                                    modifier = Modifier
-                                        .size(48.dp)
-                                        .clip(CircleShape)
-                                        .semantics {
-                                            selected = isShuffle
-                                            stateDescription = if (isShuffle) "On" else "Off"
-                                        }
-                                ) {
-                                    Icon(
-                                        imageVector = Icons.Rounded.Shuffle,
-                                        contentDescription = "Shuffle playlist",
-                                        tint = if (isShuffle) accent else TextSecondary,
-                                        modifier = Modifier.size(21.dp)
-                                    )
+                                if (liveTracks.isNotEmpty()) {
+                                    IconButton(
+                                        onClick = { MusicPlayerManager.toggleShuffle(context, liveTracks) },
+                                        modifier = Modifier
+                                            .size(48.dp)
+                                            .clip(CircleShape)
+                                            .semantics {
+                                                selected = isShuffle
+                                                stateDescription = if (isShuffle) "On" else "Off"
+                                            }
+                                    ) {
+                                        Icon(
+                                            imageVector = Icons.Rounded.Shuffle,
+                                            contentDescription = "Shuffle playlist",
+                                            tint = if (isShuffle) accent else TextSecondary,
+                                            modifier = Modifier.size(21.dp)
+                                        )
+                                    }
                                 }
                             }
                         } else {
@@ -734,6 +786,240 @@ fun LibraryScreen(
             onDismiss = { showCreatePlaylist = false }
         )
     }
+
+    deleteTargetPlaylistName?.let { targetPlaylistName ->
+        val deletionPreviewPlan = remember(targetPlaylistName, playlistGroups, downloadedTracks) {
+            PlaylistDeletionLogic.buildPlan(
+                playlistName = targetPlaylistName,
+                allPlaylists = playlistGroups,
+                allLibraryTracks = downloadedTracks,
+                deleteDownloadedFiles = true
+            )
+        }
+        val folderAudioCount by produceState(
+            initialValue = 0,
+            key1 = targetPlaylistName,
+            key2 = options.outputDir
+        ) {
+            value = withContext(Dispatchers.IO) {
+                val baseDir = File(options.outputDir)
+                val folder = File(baseDir, targetPlaylistName).takeIf { it.isDirectory }
+                    ?: baseDir.listFiles()?.firstOrNull {
+                        it.isDirectory && it.name.equals(targetPlaylistName, ignoreCase = true)
+                    }
+                val exts = setOf("mp3", "flac", "opus", "wav", "m4a", "ogg")
+                folder?.walkTopDown()?.count { it.isFile && it.extension.lowercase() in exts } ?: 0
+            }
+        }
+        val downloadedCount = maxOf(
+            deletionPreviewPlan.downloadedTracksInPlaylist.size,
+            folderAudioCount
+        )
+
+        fun executeDelete(deleteFiles: Boolean) {
+            if (isDeletingPlaylist) return
+            isDeletingPlaylist = true
+            scope.launch {
+                val result = LibraryRepository.deletePlaylist(
+                    playlistName = targetPlaylistName,
+                    deleteDownloadedFiles = deleteFiles,
+                    allPlaylists = playlistGroups
+                )
+                isDeletingPlaylist = false
+                deleteTargetPlaylistName = null
+                if ((activeGallery as? ActiveGallerySelection.Playlist)?.name
+                        ?.equals(targetPlaylistName, ignoreCase = true) == true
+                ) {
+                    isEditMode = false
+                    activeGallery = null
+                }
+                val message = when {
+                    deleteFiles && result.deletedAudioCount > 0 ->
+                        "Deleted \"$targetPlaylistName\" (${result.deletedAudioCount} ${if (result.deletedAudioCount == 1) "song" else "songs"} removed)"
+                    result.playlistDeleted ->
+                        "Deleted \"$targetPlaylistName\""
+                    else ->
+                        "Could not delete \"$targetPlaylistName\""
+                }
+                LiquidFeedbackManager.show(message, FeedbackTone.DESTRUCTIVE)
+            }
+        }
+
+        DeletePlaylistConfirmDialog(
+            playlistName = deletionPreviewPlan.playlistName,
+            downloadedCount = downloadedCount,
+            sharedKeptCount = deletionPreviewPlan.sharedDownloadedTracksKept.size,
+            streamCount = deletionPreviewPlan.streamOnlyTracksToCheckOrphan.size,
+            isDeleting = isDeletingPlaylist,
+            onDeleteWithSongs = { executeDelete(deleteFiles = true) },
+            onDeletePlaylistOnly = { executeDelete(deleteFiles = false) },
+            onDismiss = {
+                if (!isDeletingPlaylist) {
+                    deleteTargetPlaylistName = null
+                }
+            }
+        )
+    }
+}
+
+@Composable
+private fun DeletePlaylistConfirmDialog(
+    playlistName: String,
+    downloadedCount: Int,
+    sharedKeptCount: Int,
+    streamCount: Int,
+    isDeleting: Boolean,
+    onDeleteWithSongs: () -> Unit,
+    onDeletePlaylistOnly: () -> Unit,
+    onDismiss: () -> Unit
+) {
+    Dialog(
+        onDismissRequest = onDismiss,
+        properties = DialogProperties(
+            dismissOnBackPress = !isDeleting,
+            dismissOnClickOutside = !isDeleting
+        )
+    ) {
+        Column(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(24.dp))
+                .background(DarkCardElevated)
+                .border(0.9.dp, PanelBorderStrong, RoundedCornerShape(24.dp))
+                .padding(22.dp),
+            verticalArrangement = Arrangement.spacedBy(12.dp)
+        ) {
+            Text(
+                text = "Delete playlist",
+                color = TextPrimary,
+                fontSize = 18.sp,
+                fontWeight = FontWeight.Bold
+            )
+
+            if (downloadedCount > 0) {
+                Text(
+                    text = "\"$playlistName\" contains $downloadedCount downloaded ${if (downloadedCount == 1) "song" else "songs"}.",
+                    color = TextSecondary,
+                    fontSize = 14.sp
+                )
+                if (sharedKeptCount > 0) {
+                    Text(
+                        text = "$sharedKeptCount shared ${if (sharedKeptCount == 1) "song" else "songs"} referenced by other playlists will stay intact.",
+                        color = TextSecondary,
+                        fontSize = 12.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Button(
+                    onClick = onDeleteWithSongs,
+                    enabled = !isDeleting,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CrimsonAlert,
+                        contentColor = Color(0xFF1A0505)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(
+                        text = if (isDeleting) "Deleting..." else "Delete playlist & downloaded songs",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onDeletePlaylistOnly,
+                    enabled = !isDeleting,
+                    shape = CircleShape,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, PanelBorderSubtle),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(
+                        text = "Delete playlist only",
+                        color = TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        textAlign = TextAlign.Center
+                    )
+                }
+
+                TextButton(
+                    onClick = onDismiss,
+                    enabled = !isDeleting,
+                    shape = CircleShape,
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(
+                        text = "Cancel",
+                        color = TextSecondary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            } else {
+                Text(
+                    text = "Delete \"$playlistName\"?",
+                    color = TextPrimary,
+                    fontSize = 15.sp,
+                    fontWeight = FontWeight.Medium
+                )
+                if (streamCount > 0) {
+                    Text(
+                        text = "$streamCount streamed ${if (streamCount == 1) "song" else "songs"} will be removed from this playlist.",
+                        color = TextSecondary,
+                        fontSize = 13.sp
+                    )
+                }
+
+                Spacer(modifier = Modifier.height(4.dp))
+
+                Button(
+                    onClick = onDeletePlaylistOnly,
+                    enabled = !isDeleting,
+                    shape = CircleShape,
+                    colors = ButtonDefaults.buttonColors(
+                        containerColor = CrimsonAlert,
+                        contentColor = Color(0xFF1A0505)
+                    ),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(
+                        text = if (isDeleting) "Deleting..." else "Delete playlist",
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                }
+
+                OutlinedButton(
+                    onClick = onDismiss,
+                    enabled = !isDeleting,
+                    shape = CircleShape,
+                    border = androidx.compose.foundation.BorderStroke(1.dp, PanelBorderSubtle),
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .defaultMinSize(minHeight = 48.dp)
+                ) {
+                    Text(
+                        text = "Cancel",
+                        color = TextPrimary,
+                        fontSize = 13.sp,
+                        fontWeight = FontWeight.SemiBold
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
@@ -741,7 +1027,8 @@ fun PlaylistCard(
     name: String,
     tracks: List<TrackMetadata>,
     coverUrls: List<String> = emptyList(),
-    onClick: () -> Unit
+    onClick: () -> Unit,
+    onDeleteClick: (() -> Unit)? = null
 ) {
     val context = LocalContext.current
     val firstCover = remember(tracks, coverUrls) {
@@ -752,6 +1039,7 @@ fun PlaylistCard(
     }
     val interactionSource = remember { MutableInteractionSource() }
     val indication = LocalIndication.current
+    var menuExpanded by remember { mutableStateOf(false) }
 
     DarkPanelSurface(
         modifier = Modifier
@@ -821,6 +1109,59 @@ fun PlaylistCard(
                     fontSize = 12.sp,
                     maxLines = 1
                 )
+            }
+
+            if (onDeleteClick != null) {
+                Box {
+                    IconButton(
+                        onClick = { menuExpanded = true },
+                        modifier = Modifier.size(48.dp)
+                    ) {
+                        Icon(
+                            imageVector = Icons.Rounded.MoreVert,
+                            contentDescription = "Playlist options for $name",
+                            tint = TextSecondary,
+                            modifier = Modifier.size(20.dp)
+                        )
+                    }
+                    MaterialTheme(
+                        colorScheme = MaterialTheme.colorScheme.copy(
+                            surface = DarkCardElevated,
+                            surfaceTint = Color.Transparent
+                        )
+                    ) {
+                        DropdownMenu(
+                            expanded = menuExpanded,
+                            onDismissRequest = { menuExpanded = false },
+                            modifier = Modifier
+                                .background(DarkCardElevated)
+                                .border(0.8.dp, PanelBorderStrong, RoundedCornerShape(12.dp))
+                        ) {
+                            DropdownMenuItem(
+                                text = {
+                                    Text(
+                                        text = "Delete playlist",
+                                        color = CrimsonAlert,
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.SemiBold
+                                    )
+                                },
+                                leadingIcon = {
+                                    Icon(
+                                        imageVector = Icons.Rounded.DeleteOutline,
+                                        contentDescription = null,
+                                        tint = CrimsonAlert,
+                                        modifier = Modifier.size(20.dp)
+                                    )
+                                },
+                                onClick = {
+                                    menuExpanded = false
+                                    onDeleteClick()
+                                }
+                            )
+                        }
+                    }
+                }
             }
 
             Icon(

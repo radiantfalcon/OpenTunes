@@ -117,23 +117,73 @@ object RecentlyPlayedManager {
     }
 
     fun removeTrack(track: TrackMetadata) {
-        scope.launch {
-            mutex.withLock {
-                val current = _recentTracks.value.toMutableList()
-                val removed = current.removeAll { sameTrack(it, track) }
-                if (removed) {
-                    _recentTracks.value = current
-                    saveRecent(current)
-                }
+        removeTracks(listOf(track))
+    }
 
-                val key = PlayStatsLogic.trackKey(track)
-                if (_playStats.value.containsKey(key)) {
-                    val nextMap = _playStats.value - key
-                    _playStats.value = nextMap
-                    savePlayStats(nextMap)
-                }
+    fun removeTracks(tracks: Collection<TrackMetadata>) {
+        if (tracks.isEmpty()) return
+        val targets = tracks.toList()
+        scope.launch {
+            removeTracksInternal(targets)
+        }
+    }
+
+    suspend fun removeTracksAndAwait(tracks: Collection<TrackMetadata>) {
+        if (tracks.isEmpty()) return
+        removeTracksInternal(tracks.toList())
+    }
+
+    fun removePlaylist(playlistName: String) {
+        val clean = playlistName.trim()
+        if (clean.isEmpty()) return
+        scope.launch {
+            removePlaylistInternal(clean)
+        }
+    }
+
+    suspend fun removePlaylistAndAwait(playlistName: String) {
+        val clean = playlistName.trim()
+        if (clean.isEmpty()) return
+        removePlaylistInternal(clean)
+    }
+
+    private suspend fun removeTracksInternal(targets: List<TrackMetadata>) {
+        mutex.withLock {
+            val current = _recentTracks.value.toMutableList()
+            val removedRecent = current.removeAll { entry ->
+                targets.any { target -> sameTrackIdentity(entry, target) }
+            }
+            if (removedRecent) {
+                _recentTracks.value = current
+                saveRecent(current)
+            }
+
+            val targetStatKeys = targets.map { PlayStatsLogic.trackKey(it) }.toSet()
+            val currentStats = _playStats.value
+            val filteredStats = currentStats.filterNot { (statKey, entry) ->
+                statKey in targetStatKeys ||
+                    targets.any { target -> sameTrackIdentity(entry.lastTrack, target) }
+            }
+            if (filteredStats.size != currentStats.size) {
+                _playStats.value = filteredStats
+                savePlayStats(filteredStats)
             }
         }
+    }
+
+    private suspend fun removePlaylistInternal(clean: String) {
+        mutex.withLock {
+            val current = _recentPlaylists.value
+            val filtered = current.filterNot { it.name.equals(clean, ignoreCase = true) }
+            if (filtered.size != current.size) {
+                _recentPlaylists.value = filtered
+                saveRecentPlaylists(filtered)
+            }
+        }
+    }
+
+    private fun sameTrackIdentity(a: TrackMetadata, b: TrackMetadata): Boolean {
+        return sameTrack(a, b) || PlaylistCatalogLogic.sameTrackIdentity(a, b)
     }
 
     private fun inferPlaylistFromPath(track: TrackMetadata): String? {

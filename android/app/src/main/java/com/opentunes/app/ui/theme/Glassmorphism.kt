@@ -67,14 +67,9 @@ object Glassmorphism {
 
     fun opticalGlassBrush(
         tint: Color = Color.Transparent,
-        elevated: Boolean = false,
-        amoledBlack: Boolean = false
+        elevated: Boolean = false
     ): Brush {
-        val base = when {
-            amoledBlack && elevated -> GlassSurfaceOpaqueFallback
-            elevated -> GlassSurfaceElevated
-            else -> GlassSurfaceBase
-        }
+        val base = if (elevated) GlassSurfaceOpaqueFallback else GlassSurfaceBase
         // Rich frosted satin density with vibrant ambient chromatic edges (neither too clear nor muddy)
         val topWash = if (tint.alpha > 0f) {
             tint.copy(alpha = if (elevated) 0.24f else 0.18f).compositeOver(base)
@@ -151,11 +146,10 @@ fun Modifier.liquidGlassChrome(
     shadowElevation: Dp = 22.dp,
     borderBrush: Brush? = null
 ): Modifier = composed {
-    val amoled = LocalAmoledBlack.current
     val density = LocalDensity.current
     val elevationPx = remember(shadowElevation, density) { with(density) { shadowElevation.toPx() } }
     val innerSheen = remember { Glassmorphism.topInnerSheen() }
-    val brushCache = remember(elevated, amoled) { CachedGlassBrushes() }
+    val brushCache = remember(elevated) { CachedGlassBrushes() }
 
     this
         .graphicsLayer {
@@ -177,8 +171,7 @@ fun Modifier.liquidGlassChrome(
                 brushCache.lastBorderBrush = borderBrush
                 brushCache.glassFill = Glassmorphism.opticalGlassBrush(
                     tint = activeTint,
-                    elevated = elevated,
-                    amoledBlack = amoled
+                    elevated = elevated
                 )
                 brushCache.resolvedBorder = borderBrush
                     ?: Glassmorphism.applePerimeterRim(tint = activeTint, elevated = elevated)
@@ -276,12 +269,7 @@ fun DarkPanelSurface(
     borderBrush: Brush? = null,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val amoled = LocalAmoledBlack.current
-    val base = when {
-        amoled && elevated -> Color(0xFF151A25)
-        elevated -> DarkCardElevated
-        else -> DarkCard
-    }
+    val base = if (elevated) Color(0xFF151A25) else DarkCard
     val surfaceColor = remember(tint, base) {
         if (tint.alpha > 0f) tint.copy(alpha = 0.08f).compositeOver(base) else base
     }

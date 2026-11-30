@@ -122,7 +122,6 @@ import com.opentunes.app.ui.theme.DarkCardElevated
 import com.opentunes.app.ui.theme.DarkPanelSurface
 import com.opentunes.app.ui.theme.Glassmorphism
 import com.opentunes.app.ui.theme.HairlineDivider
-import com.opentunes.app.ui.theme.LocalAmoledBlack
 import com.opentunes.app.ui.theme.LocalOpenTunesAccent
 import com.opentunes.app.ui.theme.LocalReducedMotion
 import com.opentunes.app.ui.theme.OpenTunesMotion
@@ -156,7 +155,6 @@ fun FullScreenPlayer(
     val currentQueueIndex by MusicPlayerManager.currentQueueIndex.collectAsState()
     val activePlaylistKey by MusicPlayerManager.activePlaylistKey.collectAsState()
 
-    val amoled = LocalAmoledBlack.current
     val accent = LocalOpenTunesAccent.current
     val reducedMotion = LocalReducedMotion.current
     val density = LocalDensity.current
@@ -212,7 +210,6 @@ fun FullScreenPlayer(
 
     AmbientBackdrop(
         paletteState = ambientPaletteState,
-        amoledBlack = amoled,
         intensity = 1.15f,
         modifier = modifier
             .fillMaxSize()

@@ -28,6 +28,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.withContext
 import java.io.File
 import java.io.IOException
 import java.util.concurrent.ConcurrentHashMap
@@ -223,10 +224,10 @@ object MusicPlayerManager {
                         val pos = p.currentPosition.coerceAtLeast(0L)
                         val idx = p.currentMediaItemIndex
                         p.stop()
-                        p.prepare()
-                        if (idx in _queue.value.indices) {
+                        if (idx in _queue.value.indices && idx < p.mediaItemCount) {
                             p.seekTo(idx, pos)
                         }
+                        p.prepare()
                         p.play()
                     } catch (e: Exception) {
                         android.util.Log.e("MusicPlayerManager", "Stream auto-recovery failed: ${e.message}", e)
@@ -270,21 +271,52 @@ object MusicPlayerManager {
             InnerTubeStreamResolver.resolveAudioEntry(track, forceRefresh = force)
         } ?: throw IOException("Unable to resolve live audio stream for ${track.title}")
 
+        com.opentunes.app.core.youtube.StreamLatencyTracer.markT2StreamResolved(
+            trackTitle = track.title,
+            detail = "client=${resolved.clientName} mime=${resolved.mimeType} bps=${resolved.bitrateBps}",
+            streamUrl = resolved.streamUrl
+        )
+        val headers = resolved.mediaHeaders.ifEmpty {
+            InnerTubeStreamResolver.resolveMediaHeadersForUrl(resolved.streamUrl)
+        }
         return currentSpec.withUri(Uri.parse(resolved.streamUrl))
+            .withAdditionalHeaders(headers)
     }
 
-    private fun toMediaItem(t: TrackMetadata): MediaItem {
-        val directLocal = t.sourceUrl?.takeIf { it.isNotBlank() }?.let(::File)?.takeIf { it.exists() }
-        val offlineMatch = directLocal ?: LibraryRepository.findLocalMatch(t)?.sourceUrl
+    private fun toMediaItem(
+        t: TrackMetadata,
+        libraryIndex: PlaylistCatalogLogic.LibraryLookupIndex = LibraryRepository.getLookupIndex()
+    ): MediaItem {
+        val rawSrc = t.sourceUrl?.trim()
+        val isLocalPath = !rawSrc.isNullOrBlank() &&
+            !rawSrc.startsWith("http://", ignoreCase = true) &&
+            !rawSrc.startsWith("https://", ignoreCase = true)
+        val directLocal = if (isLocalPath && rawSrc != null) {
+            if (libraryIndex.hasSourcePath(rawSrc) || File(rawSrc).exists()) {
+                File(rawSrc)
+            } else {
+                null
+            }
+        } else {
+            null
+        }
+        val offlineMatch = directLocal ?: libraryIndex.findMatch(t)?.sourceUrl
             ?.takeIf { it.isNotBlank() }
             ?.let(::File)
-            ?.takeIf { it.exists() }
 
         val canonicalKey = InnerTubeStreamResolver.canonicalKeyForTrack(t)
         val mediaUri = if (offlineMatch != null) {
             Uri.fromFile(offlineMatch)
         } else {
-            if (streamTrackRegistry.size > 512) streamTrackRegistry.clear()
+            if (streamTrackRegistry.size > 512) {
+                val activeQueueKeys = _queue.value
+                    .mapTo(HashSet()) { InnerTubeStreamResolver.canonicalKeyForTrack(it) }
+                streamTrackRegistry.keys.removeAll { it !in activeQueueKeys }
+                if (streamTrackRegistry.size > 512) {
+                    val toRemove = streamTrackRegistry.keys.take(streamTrackRegistry.size - 256)
+                    toRemove.forEach { streamTrackRegistry.remove(it) }
+                }
+            }
             streamTrackRegistry[canonicalKey] = t
             Uri.Builder()
                 .scheme(STREAM_SCHEME)
@@ -317,7 +349,8 @@ object MusicPlayerManager {
 
     @OptIn(UnstableApi::class)
     private fun applyPlaylistToPlayer(exo: ExoPlayer, pl: List<TrackMetadata>, idx: Int) {
-        val mediaItems = pl.map { toMediaItem(it) }
+        val libraryIndex = LibraryRepository.getLookupIndex()
+        val mediaItems = pl.map { toMediaItem(it, libraryIndex) }
         try {
             exo.stop()
             exo.clearMediaItems()
@@ -327,13 +360,25 @@ object MusicPlayerManager {
             applyShuffleOrderToPlayer(exo)
             exo.prepare()
             exo.play()
+            com.opentunes.app.core.youtube.StreamLatencyTracer.markT1EngineDispatch(pl.getOrNull(idx)?.title ?: "")
         } catch (e: Exception) {
             android.util.Log.e("MusicPlayerManager", "Error applying playlist: ${e.message}", e)
         }
     }
 
     @OptIn(UnstableApi::class)
+    fun warmUpService(context: Context) {
+        if (player != null) return
+        val appCtx = context.applicationContext
+        val serviceIntent = Intent(appCtx, MusicPlaybackService::class.java)
+        runCatching {
+            appCtx.startService(serviceIntent)
+        }
+    }
+
+    @OptIn(UnstableApi::class)
     private fun startPlaybackService(context: Context) {
+        if (player != null) return
         val appCtx = context.applicationContext
         val serviceIntent = Intent(appCtx, MusicPlaybackService::class.java)
         try {
@@ -546,9 +591,15 @@ object MusicPlayerManager {
                 pendingPlaylist = updatedList
             }
             player?.let { p ->
+                val currentIdx = p.currentMediaItemIndex
+                val currentPos = p.currentPosition.coerceAtLeast(0L)
                 updatedList.forEachIndexed { idx, t ->
                     if (t.sourceUrl == updatedTrack.sourceUrl && idx < p.mediaItemCount) {
                         p.replaceMediaItem(idx, toMediaItem(t))
+                        if (idx == currentIdx && currentPos > 0L) {
+                            suppressAutoTransitionSync = true
+                            p.seekTo(idx, currentPos)
+                        }
                     }
                 }
             }
@@ -557,11 +608,23 @@ object MusicPlayerManager {
 
     fun removeTrackFromQueue(track: TrackMetadata) {
         scope.launch {
+            removeTracksFromQueueInternal(listOf(track))
+        }
+    }
+
+    suspend fun removeTracksFromQueue(tracks: Collection<TrackMetadata>) {
+        if (tracks.isEmpty()) return
+        removeTracksFromQueueInternal(tracks.toList())
+    }
+
+    private suspend fun removeTracksFromQueueInternal(targets: List<TrackMetadata>) {
+        if (targets.isEmpty()) return
+        withContext(Dispatchers.Main.immediate) {
             val state = QueueState(_queue.value, _currentQueueIndex.value)
             val result = PlaybackQueueReducer.removeTrack(state) { candidate ->
-                tracksMatch(candidate, track)
+                targets.any { target -> tracksMatch(candidate, target) }
             }
-            if (result.removedIndices.isEmpty()) return@launch
+            if (result.removedIndices.isEmpty()) return@withContext
 
             _queue.value = result.newState.tracks
             _currentQueueIndex.value = result.newState.currentIndex
@@ -583,7 +646,7 @@ object MusicPlayerManager {
                 pendingIndex = -1
                 p?.stop()
                 p?.clearMediaItems()
-                return@launch
+                return@withContext
             }
 
             if (p != null) {
@@ -759,12 +822,20 @@ object MusicPlayerManager {
         } ?: return
 
         val nextTrack = list.getOrNull(nextIdx) ?: return
-        val src = nextTrack.sourceUrl
-        if (!src.isNullOrBlank() && File(src).exists()) return
+        val currentTrack = list.getOrNull(currentIdx)
+        val src = nextTrack.sourceUrl?.trim()
+        if (!src.isNullOrBlank() &&
+            !src.startsWith("http://", ignoreCase = true) &&
+            !src.startsWith("https://", ignoreCase = true) &&
+            File(src).exists()
+        ) return
         if (LibraryRepository.findLocalMatch(nextTrack) != null) return
 
         preWarmJob = scope.launch(Dispatchers.IO) {
             delay(280L)
+            while (currentTrack != null && InnerTubeStreamResolver.isResolving(currentTrack)) {
+                delay(60L)
+            }
             InnerTubeStreamResolver.preWarmTrack(nextTrack)
         }
     }

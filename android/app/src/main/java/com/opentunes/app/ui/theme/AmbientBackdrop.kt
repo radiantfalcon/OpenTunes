@@ -162,18 +162,16 @@ fun rememberAmbientPaletteState(
 @Composable
 fun AmbientBackdrop(
     paletteState: AmbientPaletteState,
-    amoledBlack: Boolean,
     modifier: Modifier = Modifier,
     intensity: Float = 1.0f,
     content: @Composable BoxScope.() -> Unit
 ) {
-    val baseBg = if (amoledBlack) PureBlack else MidnightCanvas
     val clampedIntensity = intensity.coerceIn(0.55f, 1.15f)
 
     Box(
         modifier = modifier
             .fillMaxSize()
-            .background(baseBg)
+            .background(PureBlack)
     ) {
         // Hardware-blitted low-res cached atmospheric gradient surface (< 0.1ms GPU blit per frame)
         val rasterCache = remember { BackdropRasterCache() }
@@ -188,7 +186,6 @@ fun AmbientBackdrop(
                             primary = paletteState.primaryState.value,
                             secondary = paletteState.secondaryState.value,
                             tertiary = paletteState.tertiaryState.value,
-                            baseBg = baseBg,
                             intensity = clampedIntensity
                         )
                         drawImage(
@@ -214,20 +211,17 @@ private class BackdropRasterCache {
     private var lastPrimary = Color.Unspecified
     private var lastSecondary = Color.Unspecified
     private var lastTertiary = Color.Unspecified
-    private var lastBase = Color.Unspecified
     private var lastIntensity = -1f
 
     fun resolveBitmap(
         primary: Color,
         secondary: Color,
         tertiary: Color,
-        baseBg: Color,
         intensity: Float
     ): ImageBitmap {
         if (lastPrimary == primary &&
             lastSecondary == secondary &&
             lastTertiary == tertiary &&
-            lastBase == baseBg &&
             lastIntensity == intensity
         ) {
             return bitmap
@@ -242,7 +236,7 @@ private class BackdropRasterCache {
             canvas = canvas,
             size = Size(w, h)
         ) {
-            drawRect(color = baseBg)
+            drawRect(color = PureBlack)
 
             drawCircle(
                 brush = Brush.radialGradient(
@@ -293,9 +287,9 @@ private class BackdropRasterCache {
                     colorStops = arrayOf(
                         0.0f to primary.copy(alpha = 0.28f * intensity),
                         0.22f to secondary.copy(alpha = 0.18f),
-                        0.48f to baseBg.copy(alpha = 0.72f),
-                        0.72f to baseBg.copy(alpha = 0.94f),
-                        1.0f to baseBg
+                        0.48f to PureBlack.copy(alpha = 0.72f),
+                        0.72f to PureBlack.copy(alpha = 0.94f),
+                        1.0f to PureBlack
                     )
                 )
             )
@@ -304,7 +298,6 @@ private class BackdropRasterCache {
         lastPrimary = primary
         lastSecondary = secondary
         lastTertiary = tertiary
-        lastBase = baseBg
         lastIntensity = intensity
         return bitmap
     }

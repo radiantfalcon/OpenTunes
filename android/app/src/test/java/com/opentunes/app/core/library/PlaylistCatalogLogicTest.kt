@@ -132,4 +132,54 @@ class PlaylistCatalogLogicTest {
         assertEquals("https://www.youtube.com/watch?v=xyz98765432", customMixed.tracks[1].sourceUrl)
         assertTrue(merged.getValue("Brand New Empty").tracks.isEmpty())
     }
+
+    @Test
+    fun `multi-artist downloaded file matches multi-artist online track and deduplicates playlists`() {
+        val localMulti = TrackMetadata(
+            title = "Starboy",
+            artists = listOf("The Weeknd, Daft Punk"),
+            sourceUrl = "/music/Duo/001 - Starboy - The Weeknd.mp3",
+            sourceId = "/music/Duo/001 - Starboy - The Weeknd.mp3",
+            sourceProvider = "local"
+        )
+        val onlineMulti = TrackMetadata(
+            title = "Starboy",
+            artists = listOf("The Weeknd", "Daft Punk"),
+            sourceUrl = "https://www.youtube.com/watch?v=34Na4j8AVgA",
+            sourceId = "34Na4j8AVgA",
+            sourceProvider = "youtube",
+            youtubeId = "34Na4j8AVgA",
+            youtubeUrl = "https://www.youtube.com/watch?v=34Na4j8AVgA"
+        )
+
+        val idx = PlaylistCatalogLogic.buildLibraryIndex(listOf(localMulti))
+        assertTrue(idx.hasSourcePath("/music/Duo/001 - Starboy - The Weeknd.mp3"))
+        assertEquals(localMulti, idx.findMatch(onlineMulti))
+        assertEquals(localMulti, PlaylistCatalogLogic.findLocalOfflineMatch(onlineMulti, listOf(localMulti)))
+        assertTrue(PlaylistCatalogLogic.sameTrackIdentity(onlineMulti, localMulti))
+
+        val merged = PlaylistCatalogLogic.mergePlaylists(
+            downloadedTracks = listOf(localMulti),
+            baseOutputDir = "/music",
+            userPlaylists = listOf(UserPlaylistRecord(name = "Duo", tracks = listOf(onlineMulti))),
+            applyOrder = { _, tracks -> tracks }
+        )
+        assertEquals(1, merged.getValue("Duo").tracks.size)
+        assertEquals("/music/Duo/001 - Starboy - The Weeknd.mp3", merged.getValue("Duo").tracks.first().sourceUrl)
+    }
+
+    @Test
+    fun `sameTrackIdentity cross-matches youtubeId against sourceId and comma artist names safely`() {
+        val tylerLocal = localTrack("Earfquake", "Tyler, The Creator", "/music/earfquake.mp3")
+        val tylerOnline = liveTrack("Earfquake", "Tyler, The Creator", "HmAsUQEFYGI")
+        val idOnlyRemote = TrackMetadata(
+            title = "Different Display Title",
+            artists = listOf("Other"),
+            sourceId = "HmAsUQEFYGI"
+        )
+        val crossIdLocal = localTrack("Diff Title", "Artist", "/music/x.mp3", youtubeId = "HmAsUQEFYGI")
+
+        assertTrue(PlaylistCatalogLogic.sameTrackIdentity(tylerOnline, tylerLocal))
+        assertTrue(PlaylistCatalogLogic.sameTrackIdentity(idOnlyRemote, crossIdLocal))
+    }
 }

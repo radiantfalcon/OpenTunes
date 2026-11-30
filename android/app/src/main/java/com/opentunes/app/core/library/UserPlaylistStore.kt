@@ -108,6 +108,18 @@ object UserPlaylistStore {
     }
 
     @Synchronized
+    fun deletePlaylist(playlistName: String): UserPlaylistRecord? {
+        ensureLoaded()
+        val clean = playlistName.trim()
+        if (clean.isEmpty()) return null
+        val idx = records.indexOfFirst { it.name.equals(clean, ignoreCase = true) }
+        if (idx < 0) return null
+        val removed = records.removeAt(idx)
+        publishAndPersist()
+        return removed
+    }
+
+    @Synchronized
     fun removeTrackGlobally(track: TrackMetadata) {
         ensureLoaded()
         var changed = false

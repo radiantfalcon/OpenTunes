@@ -73,8 +73,8 @@ data class DownloadOptions(
     var embedCover: Boolean = true,
     var overwrite: Boolean = false,
     var concurrentDownloads: Int = 3,
-    var dynamicColors: Boolean = true,
-    var amoledBlack: Boolean = true
+    val dynamicColors: Boolean = true,
+    val amoledBlack: Boolean = true
 )
 
 data class DownloadTask(

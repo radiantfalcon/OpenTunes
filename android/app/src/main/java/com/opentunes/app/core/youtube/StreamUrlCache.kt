@@ -8,7 +8,9 @@ data class CachedStreamEntry(
     val mimeType: String,
     val bitrateBps: Int,
     val expiresAtMs: Long,
-    val contentLength: Long = -1L
+    val contentLength: Long = -1L,
+    val mediaHeaders: Map<String, String> = emptyMap(),
+    val clientName: String = ""
 )
 
 class StreamUrlCache(
@@ -43,6 +45,17 @@ class StreamUrlCache(
     fun invalidate(cacheKey: String) {
         if (cacheKey.isBlank()) return
         map.remove(cacheKey)
+    }
+
+    @Synchronized
+    fun invalidateByUrl(streamUrl: String) {
+        if (streamUrl.isBlank()) return
+        val iter = map.entries.iterator()
+        while (iter.hasNext()) {
+            if (iter.next().value.streamUrl == streamUrl) {
+                iter.remove()
+            }
+        }
     }
 
     @Synchronized

@@ -75,6 +75,30 @@ object PlaylistOrderStore {
     }
 
     @Synchronized
+    fun removePlaylist(playlistKey: String) {
+        if (!loaded) load()
+        val clean = playlistKey.trim()
+        if (clean.isEmpty()) return
+        var orderChanged = false
+        orderMap.keys
+            .filter { it.equals(clean, ignoreCase = true) }
+            .forEach { key ->
+                if (orderMap.remove(key) != null) orderChanged = true
+            }
+        var excludedChanged = false
+        excludedMap.keys
+            .filter { it.equals(clean, ignoreCase = true) }
+            .forEach { key ->
+                if (excludedMap.remove(key) != null) excludedChanged = true
+            }
+        if (orderChanged) persistOrders()
+        if (excludedChanged) persistExclusions()
+        if (orderChanged || excludedChanged) {
+            _revision.value += 1
+        }
+    }
+
+    @Synchronized
     fun removeGlobally(track: TrackMetadata) {
         if (!loaded) load()
         val key = PlaylistOrderLogic.trackIdentityKey(track)

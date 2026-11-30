@@ -252,36 +252,6 @@ fun SettingsScreen(
                     )
                 }
             }
-
-            Spacer(modifier = Modifier.height(24.dp))
-        }
-
-        // Appearance
-        item {
-            SectionTitle("Appearance")
-
-            DarkPanelSurface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp)
-            ) {
-                Column(modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp)) {
-                    SettingSwitchRow(
-                        title = "Material You dynamic colors",
-                        subtitle = "Tint controls using system wallpaper colors (Android 12+)",
-                        checked = options.dynamicColors,
-                        accent = accent,
-                        onCheckedChange = { chk -> AppConfig.update { it.dynamicColors = chk } }
-                    )
-                    SettingsDivider()
-                    SettingSwitchRow(
-                        title = "AMOLED pure black",
-                        subtitle = "Deep black canvas beneath ambient gradients for OLED screens",
-                        checked = options.amoledBlack,
-                        accent = accent,
-                        onCheckedChange = { chk -> AppConfig.update { it.amoledBlack = chk } }
-                    )
-                }
-            }
         }
     }
 }

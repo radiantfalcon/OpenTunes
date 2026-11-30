@@ -54,6 +54,7 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateOf
@@ -80,9 +81,15 @@ import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
+import com.opentunes.app.core.download.DownloadManager
 import com.opentunes.app.core.library.LibraryRepository
 import com.opentunes.app.core.library.PlaylistCatalogLogic
+import com.opentunes.app.core.library.PlaylistSongMenuAction
+import com.opentunes.app.core.library.PlaylistTrackMenuInput
+import com.opentunes.app.core.library.PlaylistTrackMenuLogic
+import com.opentunes.app.core.library.PlaylistTrackOps
 import com.opentunes.app.core.library.ResolvedPlaylist
+import com.opentunes.app.core.library.UserPlaylistStore
 import com.opentunes.app.core.models.TrackMetadata
 import com.opentunes.app.service.MusicPlayerManager
 import com.opentunes.app.ui.theme.CrimsonAlert
@@ -97,6 +104,8 @@ import com.opentunes.app.ui.theme.TextPrimary
 import com.opentunes.app.ui.theme.TextSecondary
 import com.opentunes.app.ui.theme.TextTertiary
 import com.opentunes.app.ui.theme.bouncyPress
+import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import java.io.File
 
@@ -120,9 +129,57 @@ fun TrackActionSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var confirmDelete by remember(track.sourceUrl, track.sourceId) { mutableStateOf(false) }
     var isProcessingDelete by remember { mutableStateOf(false) }
+
+    val cleanPlaylistName = remember(playlistName) {
+        playlistName?.trim()?.takeIf { it.isNotEmpty() }
+    }
+    val downloadTasks by DownloadManager.tasks.collectAsState()
+    val downloadedTracks by LibraryRepository.tracks.collectAsState()
+
     val isLocalFile = remember(track.sourceUrl) {
-        val src = track.sourceUrl
-        !src.isNullOrBlank() && File(src).exists()
+        val src = track.sourceUrl?.trim()
+        !src.isNullOrBlank() &&
+            !src.startsWith("http://", ignoreCase = true) &&
+            !src.startsWith("https://", ignoreCase = true) &&
+            File(src).let { it.exists() && it.isFile }
+    }
+    val localMatch = remember(track, downloadedTracks) {
+        PlaylistCatalogLogic.findLocalOfflineMatch(track, downloadedTracks)
+    }
+    val isDownloaded = isLocalFile || localMatch != null
+    val resolvedTrack = localMatch ?: track
+
+    LaunchedEffect(isDownloaded) {
+        confirmDelete = false
+    }
+
+    val isDownloading by remember(track, downloadTasks) {
+        val matching = downloadTasks.filter { PlaylistCatalogLogic.sameTrackIdentity(it.track, track) }
+        if (matching.isEmpty()) {
+            flowOf(false)
+        } else {
+            combine(matching.map { it.status }) { statuses ->
+                statuses.any { PlaylistTrackOps.isActiveDownloadStatus(it) }
+            }
+        }
+    }.collectAsState(initial = PlaylistTrackOps.isTrackDownloading(track, downloadTasks))
+
+    // allowDelete gates deletion on non-playlist feeds; playlist context always exposes Delete
+    // even for non-downloaded songs (callers like LibraryScreen pass allowDelete = File.exists()).
+    val menuItems = remember(
+        cleanPlaylistName,
+        isDownloaded,
+        isDownloading,
+        allowDelete
+    ) {
+        PlaylistTrackMenuLogic.resolveMenuItems(
+            PlaylistTrackMenuInput(
+                inPlaylistContext = cleanPlaylistName != null,
+                isDownloaded = isDownloaded,
+                isDownloadActive = isDownloading,
+                allowDeleteOutsidePlaylist = allowDelete
+            )
+        )
     }
 
     ModalBottomSheet(
@@ -224,174 +281,221 @@ fun TrackActionSheet(
 
             Spacer(modifier = Modifier.height(6.dp))
 
-            // 1. Play next
-            ActionSheetRow(
-                icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
-                label = "Play next",
-                tint = accent,
-                enabled = !isProcessingDelete,
-                onClick = {
-                    MusicPlayerManager.resolveAndPlayNext(context, track)
-                    onDismiss()
-                }
-            )
-
-            // 2. Add to queue
-            ActionSheetRow(
-                icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
-                label = "Add to queue",
-                tint = TextPrimary,
-                enabled = !isProcessingDelete,
-                onClick = {
-                    MusicPlayerManager.resolveAndAddToQueue(context, track)
-                    onDismiss()
-                }
-            )
-
-            // 3. Remove from playlist (shown strictly when inside a playlist context)
-            if (!playlistName.isNullOrBlank()) {
-                ActionSheetRow(
-                    icon = Icons.Rounded.PlaylistRemove,
-                    label = "Remove from playlist",
-                    tint = TextPrimary,
-                    enabled = !isProcessingDelete,
-                    onClick = {
-                        scope.launch {
-                            val removed = LibraryRepository.removeTrackFromPlaylist(playlistName, track)
-                            if (removed) {
-                                onPlaylistMutated?.invoke()
-                                LiquidFeedbackManager.show("Removed from $playlistName", FeedbackTone.INFO)
-                            } else {
-                                LiquidFeedbackManager.show("Could not remove track", FeedbackTone.DESTRUCTIVE)
-                            }
-                            onDismiss()
-                        }
-                    }
-                )
-            }
-
-            // 4. Delete with fast non-intrusive inline confirmation
-            if (allowDelete && isLocalFile) {
-                AnimatedContent(
-                    targetState = confirmDelete,
-                    transitionSpec = {
-                        if (reducedMotion) {
-                            fadeIn(snap()) togetherWith fadeOut(snap())
-                        } else {
-                            fadeIn() togetherWith fadeOut()
-                        }
-                    },
-                    label = "DeleteConfirmTransition"
-                ) { confirming ->
-                    if (!confirming) {
+            menuItems.forEach { item ->
+                when (item.action) {
+                    PlaylistSongMenuAction.PLAY_NEXT -> {
                         ActionSheetRow(
-                            icon = Icons.Rounded.DeleteOutline,
-                            label = "Delete",
-                            tint = CrimsonAlert,
+                            icon = Icons.AutoMirrored.Rounded.PlaylistPlay,
+                            label = "Play next",
+                            tint = accent,
                             enabled = !isProcessingDelete,
-                            onClick = { confirmDelete = true }
-                        )
-                    } else {
-                        val keepFocusRequester = remember { FocusRequester() }
-                        LaunchedEffect(confirming) {
-                            if (confirming) {
-                                keepFocusRequester.requestFocus()
+                            onClick = {
+                                MusicPlayerManager.resolveAndPlayNext(context, resolvedTrack)
+                                onDismiss()
                             }
-                        }
+                        )
+                    }
 
-                        Column(
-                            modifier = Modifier
-                                .fillMaxWidth()
-                                .padding(horizontal = 16.dp, vertical = 6.dp)
-                                .clip(RoundedCornerShape(16.dp))
-                                .background(CrimsonAlert.copy(alpha = 0.14f))
-                                .border(0.9.dp, CrimsonAlert.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
-                                .padding(horizontal = 14.dp, vertical = 12.dp),
-                            verticalArrangement = Arrangement.spacedBy(10.dp)
-                        ) {
-                            Text(
-                                text = "Delete file permanently?",
-                                color = TextPrimary,
-                                fontSize = 14.sp,
-                                fontWeight = FontWeight.Medium,
-                                modifier = Modifier.semantics {
-                                    liveRegion = LiveRegionMode.Polite
+                    PlaylistSongMenuAction.ADD_TO_QUEUE -> {
+                        ActionSheetRow(
+                            icon = Icons.AutoMirrored.Rounded.PlaylistAdd,
+                            label = "Add to queue",
+                            tint = TextPrimary,
+                            enabled = !isProcessingDelete,
+                            onClick = {
+                                MusicPlayerManager.resolveAndAddToQueue(context, resolvedTrack)
+                                onDismiss()
+                            }
+                        )
+                    }
+
+                    PlaylistSongMenuAction.DOWNLOAD -> {
+                        val isActiveDownload = item.isInProgress || !item.enabled
+                        ActionSheetRow(
+                            icon = Icons.Rounded.Download,
+                            label = if (isActiveDownload) "Downloading..." else "Download",
+                            tint = if (isActiveDownload) TextTertiary else accent,
+                            enabled = !isProcessingDelete && item.enabled,
+                            onClick = {
+                                val started = PlaylistTrackOps.downloadPlaylistTrack(track, cleanPlaylistName)
+                                if (started) {
+                                    LiquidFeedbackManager.show(
+                                        "Downloading \"${track.title}\"",
+                                        FeedbackTone.SUCCESS
+                                    )
+                                } else {
+                                    LiquidFeedbackManager.show(
+                                        "Already downloaded or downloading",
+                                        FeedbackTone.INFO
+                                    )
                                 }
-                            )
+                                onDismiss()
+                            }
+                        )
+                    }
 
-                            Row(
-                                modifier = Modifier.fillMaxWidth(),
-                                horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
-                                verticalAlignment = Alignment.CenterVertically
-                            ) {
-                                val cancelInteraction = remember { MutableInteractionSource() }
-                                val confirmInteraction = remember { MutableInteractionSource() }
+                    PlaylistSongMenuAction.REMOVE_FROM_PLAYLIST -> {
+                        val targetPlaylist = cleanPlaylistName ?: return@forEach
+                        ActionSheetRow(
+                            icon = Icons.Rounded.PlaylistRemove,
+                            label = "Remove from playlist",
+                            tint = TextPrimary,
+                            enabled = !isProcessingDelete,
+                            onClick = {
+                                scope.launch {
+                                    val removed = LibraryRepository.removeTrackFromPlaylist(targetPlaylist, resolvedTrack)
+                                    if (removed) {
+                                        onPlaylistMutated?.invoke()
+                                        LiquidFeedbackManager.show("Removed from $targetPlaylist", FeedbackTone.INFO)
+                                    } else {
+                                        LiquidFeedbackManager.show("Could not remove track", FeedbackTone.DESTRUCTIVE)
+                                    }
+                                    onDismiss()
+                                }
+                            }
+                        )
+                    }
 
-                                Box(
+                    PlaylistSongMenuAction.DELETE -> {
+                        AnimatedContent(
+                            targetState = confirmDelete,
+                            transitionSpec = {
+                                if (reducedMotion) {
+                                    fadeIn(snap()) togetherWith fadeOut(snap())
+                                } else {
+                                    fadeIn() togetherWith fadeOut()
+                                }
+                            },
+                            label = "DeleteConfirmTransition"
+                        ) { confirming ->
+                            if (!confirming) {
+                                ActionSheetRow(
+                                    icon = Icons.Rounded.DeleteOutline,
+                                    label = "Delete",
+                                    tint = CrimsonAlert,
+                                    enabled = !isProcessingDelete,
+                                    onClick = { confirmDelete = true }
+                                )
+                            } else {
+                                val keepFocusRequester = remember { FocusRequester() }
+                                LaunchedEffect(confirming) {
+                                    if (confirming) {
+                                        keepFocusRequester.requestFocus()
+                                    }
+                                }
+
+                                Column(
                                     modifier = Modifier
-                                        .defaultMinSize(minWidth = 72.dp, minHeight = 48.dp)
-                                        .clip(CircleShape)
-                                        .background(Color.White.copy(alpha = 0.12f))
-                                        .focusRequester(keepFocusRequester)
-                                        .bouncyPress(cancelInteraction, enabled = !isProcessingDelete)
-                                        .clickable(
-                                            interactionSource = cancelInteraction,
-                                            indication = null,
-                                            enabled = !isProcessingDelete,
-                                            role = Role.Button,
-                                            onClick = { confirmDelete = false }
-                                        )
-                                        .padding(horizontal = 16.dp),
-                                    contentAlignment = Alignment.Center
+                                        .fillMaxWidth()
+                                        .padding(horizontal = 16.dp, vertical = 6.dp)
+                                        .clip(RoundedCornerShape(16.dp))
+                                        .background(CrimsonAlert.copy(alpha = 0.14f))
+                                        .border(0.9.dp, CrimsonAlert.copy(alpha = 0.45f), RoundedCornerShape(16.dp))
+                                        .padding(horizontal = 14.dp, vertical = 12.dp),
+                                    verticalArrangement = Arrangement.spacedBy(10.dp)
                                 ) {
                                     Text(
-                                        text = "Keep",
+                                        text = if (isDownloaded) {
+                                            "Delete file permanently?"
+                                        } else {
+                                            "Remove & delete from playlist?"
+                                        },
                                         color = TextPrimary,
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.SemiBold
+                                        fontSize = 14.sp,
+                                        fontWeight = FontWeight.Medium,
+                                        modifier = Modifier.semantics {
+                                            liveRegion = LiveRegionMode.Polite
+                                        }
                                     )
-                                }
 
-                                Box(
-                                    modifier = Modifier
-                                        .defaultMinSize(minWidth = 84.dp, minHeight = 48.dp)
-                                        .clip(CircleShape)
-                                        .background(CrimsonAlert)
-                                        .bouncyPress(confirmInteraction, enabled = !isProcessingDelete)
-                                        .clickable(
-                                            interactionSource = confirmInteraction,
-                                            indication = null,
-                                            enabled = !isProcessingDelete,
-                                            role = Role.Button,
-                                            onClick = {
-                                                isProcessingDelete = true
-                                                scope.launch {
-                                                    val deleted = LibraryRepository.deleteTrack(track)
-                                                    if (deleted) {
-                                                        onPlaylistMutated?.invoke()
-                                                        LiquidFeedbackManager.show(
-                                                            "Deleted \"${track.title}\"",
-                                                            FeedbackTone.DESTRUCTIVE
-                                                        )
-                                                    } else {
-                                                        LiquidFeedbackManager.show(
-                                                            "Could not delete file",
-                                                            FeedbackTone.DESTRUCTIVE
-                                                        )
+                                    Row(
+                                        modifier = Modifier.fillMaxWidth(),
+                                        horizontalArrangement = Arrangement.spacedBy(8.dp, Alignment.End),
+                                        verticalAlignment = Alignment.CenterVertically
+                                    ) {
+                                        val cancelInteraction = remember { MutableInteractionSource() }
+                                        val confirmInteraction = remember { MutableInteractionSource() }
+
+                                        Box(
+                                            modifier = Modifier
+                                                .defaultMinSize(minWidth = 72.dp, minHeight = 48.dp)
+                                                .clip(CircleShape)
+                                                .background(Color.White.copy(alpha = 0.12f))
+                                                .focusRequester(keepFocusRequester)
+                                                .bouncyPress(cancelInteraction, enabled = !isProcessingDelete)
+                                                .clickable(
+                                                    interactionSource = cancelInteraction,
+                                                    indication = null,
+                                                    enabled = !isProcessingDelete,
+                                                    role = Role.Button,
+                                                    onClick = { confirmDelete = false }
+                                                )
+                                                .padding(horizontal = 16.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = "Keep",
+                                                color = TextPrimary,
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.SemiBold
+                                            )
+                                        }
+
+                                        Box(
+                                            modifier = Modifier
+                                                .defaultMinSize(minWidth = 84.dp, minHeight = 48.dp)
+                                                .clip(CircleShape)
+                                                .background(CrimsonAlert)
+                                                .bouncyPress(confirmInteraction, enabled = !isProcessingDelete)
+                                                .clickable(
+                                                    interactionSource = confirmInteraction,
+                                                    indication = null,
+                                                    enabled = !isProcessingDelete,
+                                                    role = Role.Button,
+                                                    onClick = {
+                                                        isProcessingDelete = true
+                                                        scope.launch {
+                                                            val deleted = if (isDownloaded) {
+                                                                LibraryRepository.deleteTrack(resolvedTrack)
+                                                            } else if (cleanPlaylistName != null) {
+                                                                PlaylistTrackOps.deleteNonDownloadedTrackFromPlaylist(
+                                                                    cleanPlaylistName,
+                                                                    track
+                                                                )
+                                                            } else {
+                                                                false
+                                                            }
+                                                            if (deleted) {
+                                                                onPlaylistMutated?.invoke()
+                                                                LiquidFeedbackManager.show(
+                                                                    "Deleted \"${track.title}\"",
+                                                                    FeedbackTone.DESTRUCTIVE
+                                                                )
+                                                            } else {
+                                                                LiquidFeedbackManager.show(
+                                                                    if (isDownloaded) {
+                                                                        "Could not delete file"
+                                                                    } else {
+                                                                        "Could not delete track"
+                                                                    },
+                                                                    FeedbackTone.DESTRUCTIVE
+                                                                )
+                                                            }
+                                                            onDismiss()
+                                                        }
                                                     }
-                                                    onDismiss()
-                                                }
-                                            }
-                                        )
-                                        .padding(horizontal = 16.dp),
-                                    contentAlignment = Alignment.Center
-                                ) {
-                                    Text(
-                                        text = if (isProcessingDelete) "Deleting" else "Delete",
-                                        color = Color(0xFF1A0505),
-                                        fontSize = 13.sp,
-                                        fontWeight = FontWeight.Bold
-                                    )
+                                                )
+                                                .padding(horizontal = 16.dp),
+                                            contentAlignment = Alignment.Center
+                                        ) {
+                                            Text(
+                                                text = if (isProcessingDelete) "Deleting" else "Delete",
+                                                color = Color(0xFF1A0505),
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }
@@ -411,6 +515,12 @@ private fun ActionSheetRow(
     onClick: () -> Unit
 ) {
     val interactionSource = remember { MutableInteractionSource() }
+    val resolvedIconTint = if (enabled) tint else TextTertiary
+    val resolvedLabelColor = when {
+        !enabled -> TextTertiary
+        tint == CrimsonAlert -> CrimsonAlert
+        else -> TextPrimary
+    }
     Row(
         modifier = Modifier
             .fillMaxWidth()
@@ -431,13 +541,13 @@ private fun ActionSheetRow(
         Icon(
             imageVector = icon,
             contentDescription = null,
-            tint = tint,
+            tint = resolvedIconTint,
             modifier = Modifier.size(22.dp)
         )
         Spacer(modifier = Modifier.width(16.dp))
         Text(
             text = label,
-            color = if (tint == CrimsonAlert) CrimsonAlert else TextPrimary,
+            color = resolvedLabelColor,
             fontSize = 15.sp,
             fontWeight = FontWeight.Medium
         )

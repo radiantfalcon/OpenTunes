@@ -12,10 +12,17 @@ import com.opentunes.app.core.library.LibraryRepository
 import com.opentunes.app.core.library.PlaylistOrderStore
 import com.opentunes.app.core.library.RecentlyPlayedManager
 import com.opentunes.app.core.library.UserPlaylistStore
+import com.opentunes.app.core.youtube.InnerTubeStreamResolver
 import com.opentunes.app.core.youtube.YouTubeMusicExtractor
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.launch
 import java.io.File
 
 class OpenTunesApplication : Application(), ImageLoaderFactory {
+    private val appScope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
+
     override fun onCreate() {
         super.onCreate()
         createNotificationChannels()
@@ -26,6 +33,9 @@ class OpenTunesApplication : Application(), ImageLoaderFactory {
         UserPlaylistStore.init(this)
         RecentlyPlayedManager.init(this)
         PlaylistOrderStore.init(this)
+        appScope.launch {
+            InnerTubeStreamResolver.warmUpOnStartup()
+        }
     }
 
     override fun newImageLoader(): ImageLoader {

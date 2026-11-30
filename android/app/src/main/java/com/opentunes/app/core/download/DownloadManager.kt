@@ -4,6 +4,7 @@ import android.content.Context
 import android.media.MediaScannerConnection
 import com.opentunes.app.core.config.AppConfig
 import com.opentunes.app.core.library.LibraryRepository
+import com.opentunes.app.core.library.PlaylistCatalogLogic
 import com.opentunes.app.core.lyrics.LrcParser
 import com.opentunes.app.core.lyrics.LyricsFetcher
 import com.opentunes.app.core.matcher.AudioMatcher
@@ -12,10 +13,12 @@ import com.opentunes.app.core.models.PlaylistInfo
 import com.opentunes.app.core.models.TrackMetadata
 import com.opentunes.app.core.models.TrackStatus
 import com.opentunes.app.core.transcoder.AudioTranscoder
+import com.opentunes.app.core.youtube.InnerTubeStreamResolver
 import com.opentunes.app.core.youtube.YouTubeMusicExtractor
 import com.opentunes.app.service.DownloadForegroundService
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.Job
 import kotlinx.coroutines.SupervisorJob
@@ -29,6 +32,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import java.io.File
@@ -81,10 +85,11 @@ object DownloadManager {
         _tasks.value = _tasks.value + task
         DownloadForegroundService.startService(appContext)
 
-        val job = scope.launch {
+        val job = scope.launch(start = CoroutineStart.LAZY) {
             processTask(task)
         }
         jobMap[taskId] = job
+        job.start()
     }
 
     fun enqueuePlaylist(playlist: PlaylistInfo) {
@@ -105,8 +110,8 @@ object DownloadManager {
             pausedMap[taskId] = true
             task.status.value = TrackStatus.PAUSED
             task.speedStr.value = ""
-            jobMap[taskId]?.cancel()
-            jobMap.remove(taskId)
+            jobMap.remove(taskId)?.cancel()
+            AudioTranscoder.cancel(taskId)
             checkAllFinished()
         }
     }
@@ -118,10 +123,11 @@ object DownloadManager {
             cancelledMap[taskId] = false
             task.status.value = TrackStatus.QUEUED
             DownloadForegroundService.startService(appContext)
-            val job = scope.launch {
+            val job = scope.launch(start = CoroutineStart.LAZY) {
                 processTask(task)
             }
             jobMap[taskId] = job
+            job.start()
         }
     }
 
@@ -133,6 +139,7 @@ object DownloadManager {
                 task.status.value = TrackStatus.PAUSED
                 task.speedStr.value = ""
                 jobMap.remove(task.id)?.cancel()
+                AudioTranscoder.cancel(task.id)
                 pausedAny = true
             }
         }
@@ -148,10 +155,11 @@ object DownloadManager {
                 pausedMap[task.id] = false
                 cancelledMap[task.id] = false
                 task.status.value = TrackStatus.QUEUED
-                val job = scope.launch {
+                val job = scope.launch(start = CoroutineStart.LAZY) {
                     processTask(task)
                 }
                 jobMap[task.id] = job
+                job.start()
                 resumedAny = true
             }
         }
@@ -170,6 +178,7 @@ object DownloadManager {
                 task.status.value = TrackStatus.CANCELLED
                 task.speedStr.value = ""
                 jobMap.remove(task.id)?.cancel()
+                AudioTranscoder.cancel(task.id)
                 tempFileMap.remove(task.id)?.delete()
             } else if (status == TrackStatus.COMPLETED || status == TrackStatus.SKIPPED) {
                 toKeep.add(task)
@@ -183,11 +192,62 @@ object DownloadManager {
         cancelledMap[taskId] = true
         pausedMap.remove(taskId)
         jobMap.remove(taskId)?.cancel()
+        AudioTranscoder.cancel(taskId)
         tempFileMap.remove(taskId)?.delete()
 
         val task = _tasks.value.find { it.id == taskId }
         task?.status?.value = TrackStatus.CANCELLED
         checkAllFinished()
+    }
+
+    fun cancelPlaylistTasks(playlistName: String): List<Job> {
+        val clean = playlistName.trim()
+        if (clean.isEmpty()) return emptyList()
+        val cancelledJobs = mutableListOf<Job>()
+        for (task in _tasks.value) {
+            if (!task.playlistTitle.equals(clean, ignoreCase = true)) continue
+            val status = task.status.value
+            if (isActiveStatus(status) || status == TrackStatus.PAUSED) {
+                cancelledMap[task.id] = true
+                pausedMap.remove(task.id)
+                task.status.value = TrackStatus.CANCELLED
+                task.speedStr.value = ""
+                task.etaStr.value = ""
+                jobMap.remove(task.id)?.let { job ->
+                    job.cancel()
+                    cancelledJobs.add(job)
+                }
+                AudioTranscoder.cancel(task.id)
+                tempFileMap.remove(task.id)?.delete()
+            }
+        }
+        if (cancelledJobs.isNotEmpty() || _tasks.value.any { it.playlistTitle.equals(clean, ignoreCase = true) }) {
+            checkAllFinished()
+        }
+        return cancelledJobs
+    }
+
+    suspend fun cancelPlaylistTasksAndAwait(playlistName: String) {
+        val jobs = cancelPlaylistTasks(playlistName)
+        if (jobs.isEmpty()) return
+        withTimeoutOrNull(4_000L) {
+            for (job in jobs) {
+                job.join()
+            }
+        }
+    }
+
+    fun cancelTrackDownloadInPlaylist(playlistName: String, track: TrackMetadata) {
+        val clean = playlistName.trim()
+        if (clean.isEmpty()) return
+        _tasks.value
+            .filter { task ->
+                val status = task.status.value
+                (isActiveStatus(status) || status == TrackStatus.PAUSED) &&
+                    task.playlistTitle.equals(clean, ignoreCase = true) &&
+                    PlaylistCatalogLogic.sameTrackIdentity(task.track, track)
+            }
+            .forEach { cancelTask(it.id) }
     }
 
     fun clearCompleted() {
@@ -413,6 +473,8 @@ object DownloadManager {
         destFile: File,
         task: DownloadTask
     ): Boolean {
+        if (isHalted(task)) return false
+
         var plainLyrics: String? = null
         var syncedLyrics: String? = null
         if (task.options.fetchLyrics) {
@@ -423,18 +485,32 @@ object DownloadManager {
             } catch (_: Exception) {}
         }
 
+        if (isHalted(task)) return false
+
         task.status.value = TrackStatus.CONVERTING
         val converted = AudioTranscoder.transcodeAndTag(
             rawAudioFile = rawAudio,
             destFile = destFile,
             track = task.track,
             options = task.options,
-            plainLyrics = plainLyrics ?: syncedLyrics
+            plainLyrics = plainLyrics ?: syncedLyrics,
+            cancellationKey = task.id
         )
+
+        if (isHalted(task)) {
+            if (destFile.exists()) destFile.delete()
+            return false
+        }
 
         if (converted && destFile.exists() && destFile.length() > 10_000) {
             if (task.options.fetchLyrics && task.options.saveLrc && !syncedLyrics.isNullOrBlank()) {
                 LyricsFetcher.saveLrcFile(syncedLyrics, destFile)
+            }
+
+            if (isHalted(task)) {
+                if (destFile.exists()) destFile.delete()
+                File(destFile.parentFile, "${destFile.nameWithoutExtension}.lrc").takeIf { it.exists() }?.delete()
+                return false
             }
 
             task.status.value = TrackStatus.COMPLETED
@@ -452,7 +528,7 @@ object DownloadManager {
                 )
             }
 
-            LibraryRepository.notifyFileDownloaded(destFile)
+            LibraryRepository.notifyFileDownloaded(destFile, task.track)
             return true
         }
         return false
@@ -460,6 +536,19 @@ object DownloadManager {
 
     private fun isHalted(task: DownloadTask): Boolean {
         return pausedMap[task.id] == true || cancelledMap[task.id] == true
+    }
+
+    private fun buildMediaRequest(url: String, fallbackUserAgent: String, rangeHeader: String? = null): Request {
+        val headers = InnerTubeStreamResolver.resolveMediaHeadersForUrl(url)
+        val builder = Request.Builder().url(url)
+        headers.forEach { (k, v) -> builder.header(k, v) }
+        if (headers.keys.none { it.equals("User-Agent", ignoreCase = true) }) {
+            builder.header("User-Agent", fallbackUserAgent)
+        }
+        if (rangeHeader != null) {
+            builder.header("Range", rangeHeader)
+        }
+        return builder.build()
     }
 
     private suspend fun downloadStreamWithProgress(
@@ -473,11 +562,7 @@ object DownloadManager {
 
         var totalBytes = -1L
         try {
-            val headReq = Request.Builder()
-                .url(streamUrl)
-                .header("User-Agent", userAgent)
-                .header("Range", "bytes=0-0")
-                .build()
+            val headReq = buildMediaRequest(streamUrl, userAgent, rangeHeader = "bytes=0-0")
             httpClient.newCall(headReq).execute().use { resp ->
                 val cr = resp.header("Content-Range")
                 if (!cr.isNullOrBlank() && cr.contains("/")) {
@@ -507,16 +592,55 @@ object DownloadManager {
                     for (chunkAttempt in 1..3) {
                         if (isHalted(task)) return@withContext false
                         try {
-                            val chunkReq = Request.Builder()
-                                .url(streamUrl)
-                                .header("User-Agent", userAgent)
-                                .header("Range", "bytes=$downloadedBytes-$endByte")
-                                .build()
+                            val chunkReq = buildMediaRequest(
+                                streamUrl,
+                                userAgent,
+                                rangeHeader = "bytes=$downloadedBytes-$endByte"
+                            )
 
-                            val chunkResp = httpClient.newCall(chunkReq).execute()
-                            if (!chunkResp.isSuccessful && chunkResp.code != 206) {
-                                chunkResp.close()
-                                if (chunkResp.code == 403 || chunkResp.code == 410) {
+                            var chunkHttpCode: Int
+                            var isEntireStream = false
+                            httpClient.newCall(chunkReq).execute().use { chunkResp ->
+                                chunkHttpCode = chunkResp.code
+                                if (chunkResp.isSuccessful || chunkResp.code == 206) {
+                                    isEntireStream = chunkResp.code == 200
+                                    chunkResp.body?.byteStream()?.use { input ->
+                                        val buffer = ByteArray(65536)
+                                        var read: Int
+                                        while (input.read(buffer).also { read = it } != -1) {
+                                            if (isHalted(task)) return@withContext false
+                                            if (!markedDownloading) {
+                                                markedDownloading = true
+                                                task.status.value = TrackStatus.DOWNLOADING
+                                                lastUpdate = System.currentTimeMillis()
+                                            }
+                                            outputStream.write(buffer, 0, read)
+                                            downloadedBytes += read
+                                            bytesSinceLastUpdate += read
+
+                                            val now = System.currentTimeMillis()
+                                            if (now - lastUpdate >= 250) {
+                                                val durationSec = (now - lastUpdate) / 1000.0
+                                                val speed = if (durationSec > 0) bytesSinceLastUpdate / durationSec else 0.0
+                                                val speedMb = speed / (1024.0 * 1024.0)
+                                                val remainingBytes = (totalBytes - downloadedBytes).coerceAtLeast(0L)
+                                                val etaSec = if (speed > 0) (remainingBytes / speed).toInt() else 0
+
+                                                task.progressPercent.value = (downloadedBytes.toFloat() / totalBytes) * 100f
+                                                task.speedStr.value = String.format(Locale.US, "%.1f MB/s", speedMb)
+                                                task.etaStr.value = "${etaSec}s"
+
+                                                lastUpdate = now
+                                                bytesSinceLastUpdate = 0L
+                                            }
+                                        }
+                                        chunkSuccess = true
+                                    }
+                                }
+                            }
+
+                            if (!chunkSuccess) {
+                                if (chunkHttpCode == 403 || chunkHttpCode == 410) {
                                     try {
                                         val newUrl = YouTubeMusicExtractor.getStreamUrl(candUrl, forceRefresh = true)
                                         if (newUrl.isNotBlank()) streamUrl = newUrl
@@ -526,40 +650,6 @@ object DownloadManager {
                                 continue
                             }
 
-                            val isEntireStream = chunkResp.code == 200
-                            chunkResp.body?.byteStream()?.use { input ->
-                                val buffer = ByteArray(65536)
-                                var read: Int
-                                while (input.read(buffer).also { read = it } != -1) {
-                                    if (isHalted(task)) return@withContext false
-                                    if (!markedDownloading) {
-                                        markedDownloading = true
-                                        task.status.value = TrackStatus.DOWNLOADING
-                                        lastUpdate = System.currentTimeMillis()
-                                    }
-                                    outputStream.write(buffer, 0, read)
-                                    downloadedBytes += read
-                                    bytesSinceLastUpdate += read
-
-                                    val now = System.currentTimeMillis()
-                                    if (now - lastUpdate >= 250) {
-                                        val durationSec = (now - lastUpdate) / 1000.0
-                                        val speed = if (durationSec > 0) bytesSinceLastUpdate / durationSec else 0.0
-                                        val speedMb = speed / (1024.0 * 1024.0)
-                                        val remainingBytes = (totalBytes - downloadedBytes).coerceAtLeast(0L)
-                                        val etaSec = if (speed > 0) (remainingBytes / speed).toInt() else 0
-
-                                        task.progressPercent.value = (downloadedBytes.toFloat() / totalBytes) * 100f
-                                        task.speedStr.value = String.format(Locale.US, "%.1f MB/s", speedMb)
-                                        task.etaStr.value = "${etaSec}s"
-
-                                        lastUpdate = now
-                                        bytesSinceLastUpdate = 0L
-                                    }
-                                }
-                            }
-
-                            chunkSuccess = true
                             if (isEntireStream) {
                                 downloadedBytes = totalBytes
                                 break
@@ -582,14 +672,46 @@ object DownloadManager {
                 for (fallbackAttempt in 1..3) {
                     if (isHalted(task)) return@withContext false
                     try {
-                        val req = Request.Builder()
-                            .url(streamUrl)
-                            .header("User-Agent", userAgent)
-                            .build()
-                        val resp = httpClient.newCall(req).execute()
-                        if (!resp.isSuccessful) {
-                            resp.close()
-                            if (resp.code == 403 || resp.code == 410) {
+                        val req = buildMediaRequest(streamUrl, userAgent)
+                        var fallbackCode: Int
+                        var fallbackOk = false
+                        httpClient.newCall(req).execute().use { resp ->
+                            fallbackCode = resp.code
+                            if (resp.isSuccessful) {
+                                resp.body?.byteStream()?.use { input ->
+                                    val buffer = ByteArray(65536)
+                                    var read: Int
+                                    while (input.read(buffer).also { read = it } != -1) {
+                                        if (isHalted(task)) return@withContext false
+                                        if (!markedDownloading) {
+                                            markedDownloading = true
+                                            task.status.value = TrackStatus.DOWNLOADING
+                                            lastUpdate = System.currentTimeMillis()
+                                        }
+                                        outputStream.write(buffer, 0, read)
+                                        downloadedBytes += read
+                                        bytesSinceLastUpdate += read
+
+                                        val now = System.currentTimeMillis()
+                                        if (now - lastUpdate >= 250) {
+                                            val durationSec = (now - lastUpdate) / 1000.0
+                                            val speed = if (durationSec > 0) bytesSinceLastUpdate / durationSec else 0.0
+                                            val speedMb = speed / (1024.0 * 1024.0)
+
+                                            if (totalBytes > 0) {
+                                                task.progressPercent.value = (downloadedBytes.toFloat() / totalBytes) * 100f
+                                            }
+                                            task.speedStr.value = String.format(Locale.US, "%.1f MB/s", speedMb)
+                                            lastUpdate = now
+                                            bytesSinceLastUpdate = 0L
+                                        }
+                                    }
+                                    fallbackOk = true
+                                }
+                            }
+                        }
+                        if (!fallbackOk) {
+                            if (fallbackCode == 403 || fallbackCode == 410) {
                                 try {
                                     val newUrl = YouTubeMusicExtractor.getStreamUrl(candUrl, forceRefresh = true)
                                     if (newUrl.isNotBlank()) streamUrl = newUrl
@@ -597,35 +719,6 @@ object DownloadManager {
                             }
                             delay(500L * fallbackAttempt)
                             continue
-                        }
-                        resp.body?.byteStream()?.use { input ->
-                            val buffer = ByteArray(65536)
-                            var read: Int
-                            while (input.read(buffer).also { read = it } != -1) {
-                                if (isHalted(task)) return@withContext false
-                                if (!markedDownloading) {
-                                    markedDownloading = true
-                                    task.status.value = TrackStatus.DOWNLOADING
-                                    lastUpdate = System.currentTimeMillis()
-                                }
-                                outputStream.write(buffer, 0, read)
-                                downloadedBytes += read
-                                bytesSinceLastUpdate += read
-
-                                val now = System.currentTimeMillis()
-                                if (now - lastUpdate >= 250) {
-                                    val durationSec = (now - lastUpdate) / 1000.0
-                                    val speed = if (durationSec > 0) bytesSinceLastUpdate / durationSec else 0.0
-                                    val speedMb = speed / (1024.0 * 1024.0)
-
-                                    if (totalBytes > 0) {
-                                        task.progressPercent.value = (downloadedBytes.toFloat() / totalBytes) * 100f
-                                    }
-                                    task.speedStr.value = String.format(Locale.US, "%.1f MB/s", speedMb)
-                                    lastUpdate = now
-                                    bytesSinceLastUpdate = 0L
-                                }
-                            }
                         }
                         break
                     } catch (e: CancellationException) {

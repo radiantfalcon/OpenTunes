@@ -11,7 +11,6 @@ import androidx.compose.runtime.remember
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 
-val LocalAmoledBlack = compositionLocalOf { true }
 val LocalOpenTunesAccent = compositionLocalOf { AccentBlue }
 
 private val OpenTunesDarkColorScheme = darkColorScheme(
@@ -22,9 +21,9 @@ private val OpenTunesDarkColorScheme = darkColorScheme(
     secondary = AccentBlue,
     secondaryContainer = ActiveIndicator,
     onSecondaryContainer = TextPrimary,
-    background = MidnightCanvas,
+    background = PureBlack,
     onBackground = TextPrimary,
-    surface = MidnightCanvas,
+    surface = PureBlack,
     onSurface = TextPrimary,
     surfaceVariant = DarkCard,
     onSurfaceVariant = TextSecondary,
@@ -34,41 +33,27 @@ private val OpenTunesDarkColorScheme = darkColorScheme(
 
 @Composable
 fun OpenTunesTheme(
-    dynamicColor: Boolean = true,
-    amoledBlack: Boolean = true,
     ambientAccent: Color? = null,
     content: @Composable () -> Unit
 ) {
     val context = LocalContext.current
-    val baseScheme = remember(context, dynamicColor, amoledBlack) {
-        when {
-            dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S -> {
-                val dynamic = dynamicDarkColorScheme(context)
-                if (amoledBlack) {
-                    dynamic.copy(
-                        background = PureBlack,
-                        surface = PureBlack,
-                        surfaceVariant = DarkCard,
-                        onBackground = TextPrimary,
-                        onSurface = TextPrimary,
-                        onSurfaceVariant = TextSecondary
-                    )
-                } else {
-                    dynamic.copy(
-                        background = MidnightCanvas,
-                        surface = MidnightCanvas,
-                        onBackground = TextPrimary,
-                        onSurface = TextPrimary,
-                        onSurfaceVariant = TextSecondary
-                    )
-                }
-            }
-            amoledBlack -> OpenTunesDarkColorScheme.copy(background = PureBlack, surface = PureBlack)
-            else -> OpenTunesDarkColorScheme
+    val isDynamicSupported = Build.VERSION.SDK_INT >= Build.VERSION_CODES.S
+    val baseScheme = remember(context) {
+        if (isDynamicSupported) {
+            dynamicDarkColorScheme(context).copy(
+                background = PureBlack,
+                surface = PureBlack,
+                surfaceVariant = DarkCard,
+                onBackground = TextPrimary,
+                onSurface = TextPrimary,
+                onSurfaceVariant = TextSecondary
+            )
+        } else {
+            OpenTunesDarkColorScheme
         }
     }
 
-    val resolvedAccent = ambientAccent ?: if (dynamicColor && Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
+    val resolvedAccent = ambientAccent ?: if (isDynamicSupported) {
         baseScheme.primary
     } else {
         AccentBlue
@@ -76,7 +61,6 @@ fun OpenTunesTheme(
     val reducedMotion = rememberPrefersReducedMotion()
 
     CompositionLocalProvider(
-        LocalAmoledBlack provides amoledBlack,
         LocalOpenTunesAccent provides resolvedAccent,
         LocalReducedMotion provides reducedMotion
     ) {

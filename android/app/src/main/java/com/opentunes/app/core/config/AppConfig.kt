@@ -10,14 +10,38 @@ import java.io.File
 
 object AppConfig {
     private const val PREFS_NAME = "opentunes_preferences"
+    private const val DEFAULT_MUSIC_DIR = "/storage/emulated/0/Music/OpenTunes"
+
+    private const val KEY_FORMAT = "format"
+    private const val KEY_BITRATE = "bitrate"
+    private const val KEY_OUTPUT_DIR = "output_dir"
+    private const val KEY_SEQUENTIAL_NAMING = "sequential_naming"
+    private const val KEY_FETCH_LYRICS = "fetch_lyrics"
+    private const val KEY_SAVE_LRC = "save_lrc"
+    private const val KEY_EMBED_COVER = "embed_cover"
+    private const val KEY_OVERWRITE = "overwrite"
+    private const val KEY_CONCURRENT_DOWNLOADS = "concurrent_downloads"
+    private const val KEY_DYNAMIC_COLORS = "dynamic_colors"
+    private const val KEY_AMOLED_BLACK = "amoled_black"
+
     private lateinit var prefs: SharedPreferences
 
     private val _options = MutableStateFlow(DownloadOptions())
     val options = _options.asStateFlow()
 
     fun init(context: Context) {
-        prefs = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE)
-        loadConfig()
+        initWithPreferences(
+            sharedPreferences = context.getSharedPreferences(PREFS_NAME, Context.MODE_PRIVATE),
+            defaultDir = getDefaultMusicDir()
+        )
+    }
+
+    internal fun initWithPreferences(
+        sharedPreferences: SharedPreferences,
+        defaultDir: String = DEFAULT_MUSIC_DIR
+    ) {
+        prefs = sharedPreferences
+        _options.value = loadOptionsWithMigration(sharedPreferences, defaultDir)
     }
 
     private fun getDefaultMusicDir(): String {
@@ -25,44 +49,67 @@ object AppConfig {
         return File(musicDir, "OpenTunes").absolutePath
     }
 
-    private fun loadConfig() {
-        val defaultDir = getDefaultMusicDir()
+    /**
+     * Loads persisted options and migrates legacy appearance toggles so
+     * Material You dynamic colors and AMOLED pure black stay permanently enabled.
+     */
+    fun loadOptionsWithMigration(
+        prefs: SharedPreferences,
+        defaultDir: String = DEFAULT_MUSIC_DIR
+    ): DownloadOptions {
         val loaded = DownloadOptions(
-            format = prefs.getString("format", "mp3") ?: "mp3",
-            bitrate = prefs.getString("bitrate", "320k") ?: "320k",
-            outputDir = prefs.getString("output_dir", defaultDir) ?: defaultDir,
-            sequentialNaming = prefs.getBoolean("sequential_naming", true),
-            fetchLyrics = prefs.getBoolean("fetch_lyrics", true),
-            saveLrc = prefs.getBoolean("save_lrc", true),
-            embedCover = prefs.getBoolean("embed_cover", true),
-            overwrite = prefs.getBoolean("overwrite", false),
-            concurrentDownloads = prefs.getInt("concurrent_downloads", 3),
-            dynamicColors = prefs.getBoolean("dynamic_colors", true),
-            amoledBlack = prefs.getBoolean("amoled_black", true)
+            format = prefs.getString(KEY_FORMAT, "mp3") ?: "mp3",
+            bitrate = prefs.getString(KEY_BITRATE, "320k") ?: "320k",
+            outputDir = prefs.getString(KEY_OUTPUT_DIR, defaultDir) ?: defaultDir,
+            sequentialNaming = prefs.getBoolean(KEY_SEQUENTIAL_NAMING, true),
+            fetchLyrics = prefs.getBoolean(KEY_FETCH_LYRICS, true),
+            saveLrc = prefs.getBoolean(KEY_SAVE_LRC, true),
+            embedCover = prefs.getBoolean(KEY_EMBED_COVER, true),
+            overwrite = prefs.getBoolean(KEY_OVERWRITE, false),
+            concurrentDownloads = prefs.getInt(KEY_CONCURRENT_DOWNLOADS, 3),
+            dynamicColors = true,
+            amoledBlack = true
         )
-        _options.value = loaded
+
+        val needsMigration = !prefs.contains(KEY_DYNAMIC_COLORS) ||
+            !prefs.getBoolean(KEY_DYNAMIC_COLORS, false) ||
+            !prefs.contains(KEY_AMOLED_BLACK) ||
+            !prefs.getBoolean(KEY_AMOLED_BLACK, false)
+
+        if (needsMigration) {
+            prefs.edit()
+                .putBoolean(KEY_DYNAMIC_COLORS, true)
+                .putBoolean(KEY_AMOLED_BLACK, true)
+                .apply()
+        }
+
+        return loaded
     }
 
+    @Synchronized
     fun update(modify: (DownloadOptions) -> Unit) {
         val current = _options.value.copy()
         modify(current)
-        _options.value = current
-        save(current)
+        val enforced = current.copy(dynamicColors = true, amoledBlack = true)
+        _options.value = enforced
+        if (::prefs.isInitialized) {
+            save(enforced)
+        }
     }
 
     private fun save(opts: DownloadOptions) {
         prefs.edit()
-            .putString("format", opts.format)
-            .putString("bitrate", opts.bitrate)
-            .putString("output_dir", opts.outputDir)
-            .putBoolean("sequential_naming", opts.sequentialNaming)
-            .putBoolean("fetch_lyrics", opts.fetchLyrics)
-            .putBoolean("save_lrc", opts.saveLrc)
-            .putBoolean("embed_cover", opts.embedCover)
-            .putBoolean("overwrite", opts.overwrite)
-            .putInt("concurrent_downloads", opts.concurrentDownloads)
-            .putBoolean("dynamic_colors", opts.dynamicColors)
-            .putBoolean("amoled_black", opts.amoledBlack)
+            .putString(KEY_FORMAT, opts.format)
+            .putString(KEY_BITRATE, opts.bitrate)
+            .putString(KEY_OUTPUT_DIR, opts.outputDir)
+            .putBoolean(KEY_SEQUENTIAL_NAMING, opts.sequentialNaming)
+            .putBoolean(KEY_FETCH_LYRICS, opts.fetchLyrics)
+            .putBoolean(KEY_SAVE_LRC, opts.saveLrc)
+            .putBoolean(KEY_EMBED_COVER, opts.embedCover)
+            .putBoolean(KEY_OVERWRITE, opts.overwrite)
+            .putInt(KEY_CONCURRENT_DOWNLOADS, opts.concurrentDownloads)
+            .putBoolean(KEY_DYNAMIC_COLORS, true)
+            .putBoolean(KEY_AMOLED_BLACK, true)
             .apply()
     }
 }

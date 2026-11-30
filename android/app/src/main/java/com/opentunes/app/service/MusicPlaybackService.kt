@@ -12,7 +12,6 @@ import androidx.media3.common.C
 import androidx.media3.common.Player
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
-import androidx.media3.datasource.DefaultHttpDataSource
 import androidx.media3.datasource.ResolvingDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.ExoPlayer
@@ -20,6 +19,7 @@ import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.session.MediaSession
 import androidx.media3.session.MediaSessionService
 import com.opentunes.app.MainActivity
+import com.opentunes.app.core.youtube.SharedYoutubeHttp
 
 @UnstableApi
 class MusicPlaybackService : MediaSessionService() {
@@ -44,11 +44,21 @@ class MusicPlaybackService : MediaSessionService() {
             .setUsage(C.USAGE_MEDIA)
             .build()
 
-        val upstreamHttpFactory = DefaultHttpDataSource.Factory()
-            .setUserAgent("com.google.android.apps.youtube.vr.oculus/1.60.19 (Linux; U; Android 12L) gzip")
-            .setAllowCrossProtocolRedirects(true)
-            .setConnectTimeoutMs(15_000)
-            .setReadTimeoutMs(15_000)
+        val transferTracer = object : androidx.media3.datasource.TransferListener {
+            override fun onTransferInitializing(source: androidx.media3.datasource.DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) {}
+            override fun onTransferStart(source: androidx.media3.datasource.DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) {}
+            override fun onBytesTransferred(source: androidx.media3.datasource.DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
+                if (isNetwork && bytesTransferred > 0) {
+                    com.opentunes.app.core.youtube.StreamLatencyTracer.markT3FirstByte(dataSpec.uri.toString(), bytesTransferred)
+                }
+            }
+            override fun onTransferEnd(source: androidx.media3.datasource.DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) {}
+        }
+
+        val upstreamHttpFactory = OkHttpStreamDataSource.Factory(
+            callFactory = SharedYoutubeHttp.client,
+            transferListener = transferTracer
+        )
 
         val baseDataSourceFactory = DefaultDataSource.Factory(this, upstreamHttpFactory)
         val resolvingFactory = ResolvingDataSource.Factory(baseDataSourceFactory) { dataSpec ->
@@ -59,8 +69,8 @@ class MusicPlaybackService : MediaSessionService() {
             .setBufferDurationsMs(
                 15_000,
                 50_000,
-                350,
-                1_000
+                120,
+                400
             )
             .setPrioritizeTimeOverSizeThresholds(true)
             .build()
@@ -76,6 +86,7 @@ class MusicPlaybackService : MediaSessionService() {
         exoPlayer.addListener(object : Player.Listener {
             override fun onIsPlayingChanged(isPlaying: Boolean) {
                 if (isPlaying) {
+                    com.opentunes.app.core.youtube.StreamLatencyTracer.markT4FirstAudibleFrame("isPlaying=true")
                     acquireWakeLock()
                 } else {
                     releaseWakeLock()

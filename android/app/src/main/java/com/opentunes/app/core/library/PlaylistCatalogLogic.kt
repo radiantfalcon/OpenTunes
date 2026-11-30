@@ -40,6 +40,8 @@ object PlaylistCatalogLogic {
         private val byYoutubeId: Map<String, TrackMetadata>,
         private val bySignature: Map<String, TrackMetadata>
     ) {
+        fun hasSourcePath(path: String): Boolean = bySourceUrl.containsKey(path.trim())
+
         fun findMatch(track: TrackMetadata): TrackMetadata? {
             val src = track.sourceUrl?.trim()
             if (!src.isNullOrBlank()) {
@@ -49,8 +51,11 @@ object PlaylistCatalogLogic {
             if (!yt.isNullOrBlank()) {
                 byYoutubeId[yt]?.let { return it }
             }
-            val sig = trackNormalizedSignature(track)
-            if (sig.isNotBlank() && !sig.startsWith("::")) {
+            val sid = track.sourceId?.trim()
+            if (!sid.isNullOrBlank()) {
+                byYoutubeId[sid]?.let { return it }
+            }
+            for (sig in trackNormalizedSignatures(track)) {
                 bySignature[sig]?.let { return it }
             }
             return null
@@ -62,8 +67,8 @@ object PlaylistCatalogLogic {
             return LibraryLookupIndex(emptyMap(), emptyMap(), emptyMap())
         }
         val bySrc = HashMap<String, TrackMetadata>(libraryTracks.size * 2)
-        val byYt = HashMap<String, TrackMetadata>(libraryTracks.size)
-        val bySig = HashMap<String, TrackMetadata>(libraryTracks.size * 2)
+        val byYt = HashMap<String, TrackMetadata>(libraryTracks.size * 2)
+        val bySig = HashMap<String, TrackMetadata>(libraryTracks.size * 3)
         for (t in libraryTracks) {
             val src = t.sourceUrl?.trim()
             if (!src.isNullOrBlank()) bySrc.putIfAbsent(src, t)
@@ -71,8 +76,7 @@ object PlaylistCatalogLogic {
             if (!yt.isNullOrBlank()) byYt.putIfAbsent(yt, t)
             val sid = t.sourceId?.trim()
             if (!sid.isNullOrBlank()) byYt.putIfAbsent(sid, t)
-            val sig = trackNormalizedSignature(t)
-            if (sig.isNotBlank() && !sig.startsWith("::")) {
+            for (sig in trackNormalizedSignatures(t)) {
                 bySig.putIfAbsent(sig, t)
             }
         }
@@ -91,6 +95,18 @@ object PlaylistCatalogLogic {
         return "${normalizeMatchToken(track.title)}::${normalizeMatchToken(track.primaryArtist)}"
     }
 
+    fun trackNormalizedSignatures(track: TrackMetadata): List<String> {
+        val normTitle = normalizeMatchToken(track.title)
+        if (normTitle.isBlank()) return emptyList()
+        val artistTokens = LinkedHashSet<String>(3)
+        normalizeMatchToken(track.primaryArtist).takeIf { it.isNotBlank() }?.let { artistTokens.add(it) }
+        normalizeMatchToken(track.artistStr).takeIf { it.isNotBlank() }?.let { artistTokens.add(it) }
+        val firstSegment = track.primaryArtist.substringBefore(',').substringBefore(';').trim()
+        normalizeMatchToken(firstSegment).takeIf { it.isNotBlank() }?.let { artistTokens.add(it) }
+        if (artistTokens.isEmpty()) return emptyList()
+        return artistTokens.map { "$normTitle::$it" }
+    }
+
     fun sameTrackIdentity(a: TrackMetadata, b: TrackMetadata): Boolean {
         val aSrc = a.sourceUrl?.trim()?.takeIf { it.isNotEmpty() }
         val bSrc = b.sourceUrl?.trim()?.takeIf { it.isNotEmpty() }
@@ -103,10 +119,13 @@ object PlaylistCatalogLogic {
         val aId = a.sourceId?.trim()?.takeIf { it.isNotEmpty() }
         val bId = b.sourceId?.trim()?.takeIf { it.isNotEmpty() }
         if (aId != null && bId != null && aId == bId) return true
+        if (aYt != null && bId != null && aYt == bId) return true
+        if (bYt != null && aId != null && bYt == aId) return true
 
-        val aSig = trackNormalizedSignature(a)
-        val bSig = trackNormalizedSignature(b)
-        return aSig.isNotBlank() && !aSig.startsWith("::") && aSig == bSig
+        val aSigs = trackNormalizedSignatures(a)
+        if (aSigs.isEmpty()) return false
+        val bSigs = trackNormalizedSignatures(b)
+        return aSigs.any { it in bSigs }
     }
 
     fun findLocalOfflineMatch(
@@ -122,9 +141,12 @@ object PlaylistCatalogLogic {
         if (!yt.isNullOrBlank()) {
             libraryTracks.firstOrNull { it.youtubeId == yt || it.sourceId == yt }?.let { return it }
         }
-        val sig = trackNormalizedSignature(track)
-        if (sig.isNotBlank() && !sig.startsWith("::")) {
-            libraryTracks.firstOrNull { trackNormalizedSignature(it) == sig }?.let { return it }
+        val sigs = trackNormalizedSignatures(track)
+        if (sigs.isNotEmpty()) {
+            libraryTracks.firstOrNull { candidate ->
+                val candidateSigs = trackNormalizedSignatures(candidate)
+                sigs.any { it in candidateSigs }
+            }?.let { return it }
         }
         return null
     }
@@ -216,17 +238,17 @@ object PlaylistCatalogLogic {
                 val src = candidate.sourceUrl?.trim()?.takeIf { it.isNotEmpty() }
                 val yt = candidate.youtubeId?.trim()?.takeIf { it.isNotEmpty() }
                 val sid = candidate.sourceId?.trim()?.takeIf { it.isNotEmpty() }
-                val sig = trackNormalizedSignature(candidate).takeIf { it.isNotBlank() && !it.startsWith("::") }
+                val sigs = trackNormalizedSignatures(candidate)
 
                 if (src != null && src in seenSrc) return
-                if (yt != null && yt in seenYt) return
-                if (sid != null && sid in seenSid) return
-                if (sig != null && sig in seenSig) return
+                if (yt != null && (yt in seenYt || yt in seenSid)) return
+                if (sid != null && (sid in seenSid || sid in seenYt)) return
+                if (sigs.any { it in seenSig }) return
 
                 if (src != null) seenSrc.add(src)
                 if (yt != null) seenYt.add(yt)
                 if (sid != null) seenSid.add(sid)
-                if (sig != null) seenSig.add(sig)
+                sigs.forEach { seenSig.add(it) }
                 mergedTracks.add(candidate)
             }
 

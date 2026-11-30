@@ -53,7 +53,6 @@ import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
 import androidx.core.content.ContextCompat
-import com.opentunes.app.core.config.AppConfig
 import com.opentunes.app.core.library.LibraryRepository
 import com.opentunes.app.core.library.RecentlyPlayedManager
 import com.opentunes.app.service.MusicPlayerManager
@@ -77,7 +76,6 @@ import com.opentunes.app.ui.theme.rememberAmbientPaletteState
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun MainScreen() {
-    val options by AppConfig.options.collectAsState()
     var showSplash by remember { mutableStateOf(true) }
     var currentTab by remember { mutableStateOf(AppTab.DOWNLOAD) }
     var requestedLibraryPlaylist by remember { mutableStateOf<String?>(null) }
@@ -113,12 +111,12 @@ fun MainScreen() {
         if (permissions.isNotEmpty()) {
             permissionLauncher.launch(permissions.toTypedArray())
         }
+        // Pre-initialize ExoPlayer service after initial UI frame so first click dispatches instantaneously.
+        kotlinx.coroutines.delay(350L)
+        MusicPlayerManager.warmUpService(context)
     }
 
-    OpenTunesTheme(
-        dynamicColor = options.dynamicColors,
-        amoledBlack = options.amoledBlack
-    ) {
+    OpenTunesTheme {
         val fallbackAccent = MaterialTheme.colorScheme.primary
         val ambientPaletteState = rememberAmbientPaletteState(
             coverUrl = ambientSourceCover,
@@ -143,7 +141,6 @@ fun MainScreen() {
             Box(modifier = Modifier.fillMaxSize()) {
                 AmbientBackdrop(
                     paletteState = ambientPaletteState,
-                    amoledBlack = options.amoledBlack,
                     modifier = Modifier.fillMaxSize()
                 ) {
                     val backgroundOccluded = playerOpen || showSplash

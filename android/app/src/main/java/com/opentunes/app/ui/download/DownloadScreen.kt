@@ -216,6 +216,9 @@ fun DownloadScreen(
             isSearching = true
             try {
                 searchResults = YouTubeMusicExtractor.searchLive(query)
+                if (searchResults.isNotEmpty()) {
+                    com.opentunes.app.core.youtube.InnerTubeStreamResolver.preResolveSearchTop(searchResults)
+                }
             } catch (e: CancellationException) {
                 throw e
             } catch (e: Exception) {
@@ -775,6 +778,7 @@ private fun playTrackFromFeed(
     track: TrackMetadata,
     playlistContext: List<TrackMetadata>
 ) {
+    com.opentunes.app.core.youtube.StreamLatencyTracer.markT0Click(track.title)
     val queueList = if (playlistContext.isNotEmpty()) playlistContext else listOf(track)
     MusicPlayerManager.playTrack(
         context = context,

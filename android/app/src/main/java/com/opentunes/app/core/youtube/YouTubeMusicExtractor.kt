@@ -2,39 +2,45 @@ package com.opentunes.app.core.youtube
 
 import com.opentunes.app.core.models.PlaylistInfo
 import com.opentunes.app.core.models.TrackMetadata
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import okhttp3.MediaType.Companion.toMediaTypeOrNull
-import okhttp3.OkHttpClient
 import okhttp3.RequestBody.Companion.toRequestBody
-import org.schabi.newpipe.extractor.InfoItem
 import org.schabi.newpipe.extractor.NewPipe
 import org.schabi.newpipe.extractor.ServiceList
 import org.schabi.newpipe.extractor.downloader.Downloader
 import org.schabi.newpipe.extractor.downloader.Request
 import org.schabi.newpipe.extractor.downloader.Response
-import org.schabi.newpipe.extractor.exceptions.ReCaptchaException
 import org.schabi.newpipe.extractor.playlist.PlaylistInfo as NewPipePlaylistInfo
 import org.schabi.newpipe.extractor.search.SearchInfo
 import org.schabi.newpipe.extractor.stream.AudioStream
 import org.schabi.newpipe.extractor.stream.StreamInfo
 import org.schabi.newpipe.extractor.stream.StreamInfoItem
-import java.io.IOException
 import java.net.URI
 import java.util.Collections
-import java.util.concurrent.TimeUnit
 import java.util.regex.Pattern
 
 object YouTubeMusicExtractor {
 
-    private val okHttpClient = OkHttpClient.Builder()
-        .connectTimeout(20, TimeUnit.SECONDS)
-        .readTimeout(20, TimeUnit.SECONDS)
-        .followRedirects(true)
-        .build()
+    private const val DEFAULT_CHROME_UA =
+        "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/141.0.0.0 Safari/537.36"
 
+    // Must be >= 50 chars so NewPipe's YoutubeParsingHelper.getValidJsonResponseBody accepts it cleanly.
+    private const val NEXT_STUB_JSON =
+        """{"contents":{},"_shortCircuit":"opentunes-fast-next-stub-padding-0123456789"}"""
+
+    private val newPipeJsMutex = Mutex()
+    @Volatile
     private var initialized = false
 
+    internal suspend fun <T> withNewPipeJsLock(block: suspend () -> T): T = newPipeJsMutex.withLock {
+        block()
+    }
+
+    @Synchronized
     fun init() {
         if (initialized) return
         NewPipe.init(object : Downloader() {
@@ -44,11 +50,24 @@ object YouTubeMusicExtractor {
                 val headers = request.headers()
                 val dataToSend = request.dataToSend()
 
+                val isMixPlaylistNext = dataToSend != null &&
+                    String(dataToSend, Charsets.UTF_8).contains("\"playlistId\"")
+                if (url.contains("/youtubei/v1/next") && !isMixPlaylistNext) {
+                    return Response(200, "OK", emptyMap(), NEXT_STUB_JSON, url)
+                }
+
                 val builder = okhttp3.Request.Builder().url(url)
+                var hasUserAgent = false
                 for ((key, values) in headers) {
+                    if (key.equals("User-Agent", ignoreCase = true) && values.isNotEmpty()) {
+                        hasUserAgent = true
+                    }
                     for (v in values) {
                         builder.addHeader(key, v)
                     }
+                }
+                if (!hasUserAgent) {
+                    builder.header("User-Agent", DEFAULT_CHROME_UA)
                 }
 
                 when {
@@ -60,11 +79,11 @@ object YouTubeMusicExtractor {
                     else -> builder.get()
                 }
 
-                val resp = okHttpClient.newCall(builder.build()).execute()
-                val respHeaders = resp.headers.toMultimap()
-                val respBody = resp.body?.string() ?: ""
-
-                return Response(resp.code, resp.message, respHeaders, respBody, resp.request.url.toString())
+                return SharedYoutubeHttp.extractorClient.newCall(builder.build()).execute().use { resp ->
+                    val respHeaders = resp.headers.toMultimap()
+                    val respBody = resp.body?.string() ?: ""
+                    Response(resp.code, resp.message, respHeaders, respBody, resp.request.url.toString())
+                }
             }
         })
         initialized = true
@@ -285,38 +304,35 @@ object YouTubeMusicExtractor {
         init()
         InnerTubeStreamResolver.resolveStreamUrlForYouTubeUrl(youtubeUrl, forceRefresh = forceRefresh)
             ?.takeIf { it.isNotBlank() }
-            ?: resolveBestAudioUrlDirect(youtubeUrl)
             ?: throw IllegalStateException("No streams found for $youtubeUrl")
     }
 
     internal suspend fun resolveBestAudioUrlDirect(youtubeUrl: String): String? = withContext(Dispatchers.IO) {
         init()
-        var lastEx: Exception? = null
-        for (attempt in 1..2) {
+        newPipeJsMutex.withLock {
             try {
                 val info = StreamInfo.getInfo(ServiceList.YouTube, youtubeUrl)
                 val audioStreams = info.audioStreams
                 if (audioStreams.isNotEmpty()) {
                     val best = audioStreams.maxByOrNull { it.averageBitrate } ?: audioStreams.first()
                     val url = best.content ?: best.url
-                    if (!url.isNullOrBlank()) return@withContext url
+                    if (!url.isNullOrBlank()) return@withLock url
                 }
 
                 val videoStreams = info.videoStreams
                 if (videoStreams.isNotEmpty()) {
                     val bestVid = videoStreams.firstOrNull()
                     val url = bestVid?.content ?: bestVid?.url
-                    if (!url.isNullOrBlank()) return@withContext url
+                    if (!url.isNullOrBlank()) return@withLock url
                 }
+                null
+            } catch (e: CancellationException) {
+                throw e
             } catch (e: Exception) {
-                lastEx = e
-                kotlinx.coroutines.delay(350L * attempt)
+                android.util.Log.w("YouTubeMusicExtractor", "Direct NewPipe fallback failed: ${e.message}")
+                null
             }
         }
-        if (lastEx != null) {
-            android.util.Log.w("YouTubeMusicExtractor", "Direct NewPipe fallback failed: ${lastEx.message}")
-        }
-        null
     }
 
     suspend fun getBestAudioStream(youtubeUrl: String): AudioStream = withContext(Dispatchers.IO) {

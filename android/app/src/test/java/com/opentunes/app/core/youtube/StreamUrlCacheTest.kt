@@ -80,4 +80,56 @@ class StreamUrlCacheTest {
         cache.invalidate("yt:vid1")
         assertNull(cache.get("yt:vid1", nowMs = now))
     }
+
+    @Test
+    fun `cache preserves mediaHeaders and clientName and evicts them on expiry`() {
+        val cache = StreamUrlCache(maxEntries = 4, safetyMarginMs = 300_000L)
+        val now = 2_000_000L
+        val expiresAt = now + 900_000L
+        val headers = mapOf(
+            "User-Agent" to "Mozilla/5.0 (SMART-TV; LINUX; Tizen 4.0) TV Safari/537.36",
+            "Origin" to "https://www.youtube.com",
+            "Referer" to "https://www.youtube.com/"
+        )
+
+        cache.put(
+            "yt:tv1",
+            CachedStreamEntry(
+                cacheKey = "yt:tv1",
+                streamUrl = "https://rr1---sn.googlevideo.com/videoplayback?c=TVHTML5",
+                mimeType = "audio/mp4",
+                bitrateBps = 128_000,
+                expiresAtMs = expiresAt,
+                contentLength = 3_500_000L,
+                mediaHeaders = headers,
+                clientName = "TVHTML5"
+            ),
+            nowMs = now
+        )
+
+        val hit = cache.get("yt:tv1", nowMs = now + 100_000L)
+        assertNotNull(hit)
+        assertEquals("TVHTML5", hit?.clientName)
+        assertEquals(headers, hit?.mediaHeaders)
+
+        // Inside safety margin -> evicted
+        assertNull(cache.get("yt:tv1", nowMs = expiresAt - 300_000L))
+        assertEquals(0, cache.size())
+    }
+
+    @Test
+    fun `invalidateByUrl evicts matching stream url without touching other entries`() {
+        val cache = StreamUrlCache(maxEntries = 4, safetyMarginMs = 60_000L)
+        val now = 1_000L
+        val url1 = "https://rr1---sn.googlevideo.com/videoplayback?id=dead403"
+        val url2 = "https://rr2---sn.googlevideo.com/videoplayback?id=live200"
+
+        cache.put("yt:dead", entry("yt:dead", url = url1, expiresAtMs = now + 600_000L), nowMs = now)
+        cache.put("yt:live", entry("yt:live", url = url2, expiresAtMs = now + 600_000L), nowMs = now)
+
+        cache.invalidateByUrl(url1)
+
+        assertNull(cache.get("yt:dead", nowMs = now))
+        assertNotNull(cache.get("yt:live", nowMs = now))
+    }
 }

@@ -3,6 +3,24 @@ plugins {
     id 'org.jetbrains.kotlin.android'
 }
 
+def keystorePropertiesFile = rootProject.file("keystore.properties")
+def keystoreProperties = new Properties()
+if (keystorePropertiesFile.exists()) {
+    keystorePropertiesFile.withInputStream { keystoreProperties.load(it) }
+}
+
+def isNonBlank = { String v -> v != null && !v.trim().isEmpty() }
+def releaseStorePath = System.getenv("OPENTUNES_KEYSTORE_PATH") ?: keystoreProperties.getProperty("storeFile")
+def releaseStorePassword = System.getenv("OPENTUNES_KEYSTORE_PASSWORD") ?: keystoreProperties.getProperty("storePassword")
+def releaseKeyAlias = System.getenv("OPENTUNES_KEY_ALIAS") ?: keystoreProperties.getProperty("keyAlias")
+def releaseKeyPassword = System.getenv("OPENTUNES_KEY_PASSWORD") ?: keystoreProperties.getProperty("keyPassword")
+def releaseStoreFile = isNonBlank(releaseStorePath) ? rootProject.file(releaseStorePath.trim()) : null
+def hasReleaseSigning = releaseStoreFile != null &&
+    releaseStoreFile.exists() &&
+    isNonBlank(releaseStorePassword) &&
+    isNonBlank(releaseKeyAlias) &&
+    isNonBlank(releaseKeyPassword)
+
 android {
     namespace 'com.opentunes.app'
     compileSdk 34
@@ -11,8 +29,8 @@ android {
         applicationId "com.opentunes.app"
         minSdk 26
         targetSdk 34
-        versionCode 2
-        versionName "1.0.1"
+        versionCode 3
+        versionName "1.0.2"
 
         testInstrumentationRunner "androidx.test.runner.AndroidJUnitRunner"
         vectorDrawables {
@@ -24,11 +42,23 @@ android {
         }
     }
 
+    signingConfigs {
+        if (hasReleaseSigning) {
+            release {
+                storeFile releaseStoreFile
+                storePassword releaseStorePassword
+                keyAlias releaseKeyAlias
+                keyPassword releaseKeyPassword
+            }
+        }
+    }
+
     buildTypes {
         release {
             debuggable false
             minifyEnabled false
-            signingConfig signingConfigs.debug
+            shrinkResources false
+            signingConfig hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
         }
         debug {
             applicationIdSuffix ".debug"

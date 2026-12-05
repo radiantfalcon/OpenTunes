@@ -15,6 +15,12 @@ build/
 *.iml
 .DS_Store
 
+# Signing keys & credentials (never commit)
+*.jks
+*.keystore
+*.p12
+keystore.properties
+
 # Knowledge graph
 graphify-out/
 graphify/

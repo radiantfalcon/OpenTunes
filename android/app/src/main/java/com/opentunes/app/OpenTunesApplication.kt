@@ -34,7 +34,19 @@ class OpenTunesApplication : Application(), ImageLoaderFactory {
         RecentlyPlayedManager.init(this)
         PlaylistOrderStore.init(this)
         appScope.launch {
+            ensureExternalAppDataDirs()
             InnerTubeStreamResolver.warmUpOnStartup()
+        }
+    }
+
+    /**
+     * Initializes the app-specific external files and cache directories so
+     * Android file managers display the package directory cleanly on-device.
+     */
+    private fun ensureExternalAppDataDirs() {
+        runCatching {
+            getExternalFilesDir(null)?.takeIf { !it.exists() }?.mkdirs()
+            externalCacheDir?.takeIf { !it.exists() }?.mkdirs()
         }
     }
 

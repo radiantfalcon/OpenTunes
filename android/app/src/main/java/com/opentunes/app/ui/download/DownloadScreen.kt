@@ -6,7 +6,6 @@ import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
 import androidx.compose.animation.scaleIn
 import androidx.compose.animation.scaleOut
-import androidx.compose.foundation.Image
 import androidx.compose.foundation.LocalIndication
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
@@ -45,6 +44,7 @@ import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
+import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
@@ -65,7 +65,6 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalFocusManager
-import androidx.compose.ui.res.painterResource
 import androidx.compose.ui.semantics.LiveRegionMode
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
@@ -77,10 +76,10 @@ import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.em
 import androidx.compose.ui.unit.sp
 import coil.compose.AsyncImage
 import coil.request.ImageRequest
-import com.opentunes.app.R
 import com.opentunes.app.core.config.AppConfig
 import com.opentunes.app.core.download.DownloadManager
 import com.opentunes.app.core.download.DownloadTaskSnapshot
@@ -107,13 +106,10 @@ import com.opentunes.app.ui.theme.Glassmorphism
 import com.opentunes.app.ui.theme.LocalOpenTunesAccent
 import com.opentunes.app.ui.theme.LocalReducedMotion
 import com.opentunes.app.ui.theme.OnAccent
-import com.opentunes.app.ui.theme.SignalEmerald
 import com.opentunes.app.ui.theme.TextPrimary
 import com.opentunes.app.ui.theme.TextSecondary
-import com.opentunes.app.ui.theme.bouncyPress
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.delay
-import kotlinx.coroutines.launch
 import java.io.File
 
 object DownloadSearchState {
@@ -238,24 +234,18 @@ fun DownloadScreen(
             .padding(horizontal = 16.dp),
         contentPadding = PaddingValues(top = 18.dp, bottom = bottomOverlayPadding + 16.dp)
     ) {
-        // Brand Logo Header
+        // Brand Header
         item {
-            Box(
+            Text(
+                text = "OpenTunes",
+                style = MaterialTheme.typography.headlineLarge.copy(
+                    letterSpacing = (-0.02).em
+                ),
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(bottom = 16.dp, top = 2.dp),
-                contentAlignment = Alignment.CenterStart
-            ) {
-                Image(
-                    painter = painterResource(id = R.drawable.ic_cli_logo),
-                    contentDescription = "OpenTunes",
-                    modifier = Modifier
-                        .height(32.dp)
-                        .fillMaxWidth(0.68f),
-                    contentScale = ContentScale.Fit,
-                    alignment = Alignment.CenterStart
-                )
-            }
+                    .padding(bottom = 16.dp, top = 2.dp)
+                    .semantics { heading() }
+            )
         }
 
         // Tonal Search Capsule (Liquid Glass reserved strictly for bottom chrome)

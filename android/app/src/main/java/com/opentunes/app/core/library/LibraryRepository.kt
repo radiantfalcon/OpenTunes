@@ -65,7 +65,7 @@ object LibraryRepository {
         appContext = context.applicationContext
         scope.launch {
             loadPersistedIndex()
-            // Allow first frames & Splash dissolve to settle unobstructed before disk scan
+            // Allow initial UI frames and startup warm-up to settle unobstructed before disk scan
             delay(420L)
             scanInternal(force = false)
         }

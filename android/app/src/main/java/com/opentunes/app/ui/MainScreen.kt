@@ -64,7 +64,6 @@ import com.opentunes.app.ui.navigation.BottomNavBar
 import com.opentunes.app.ui.player.FullScreenPlayer
 import com.opentunes.app.ui.player.MiniPlayerBar
 import com.opentunes.app.ui.settings.SettingsScreen
-import com.opentunes.app.ui.splash.SplashScreen
 import com.opentunes.app.ui.theme.AmbientBackdrop
 import com.opentunes.app.ui.theme.LocalDisplayRefreshHz
 import com.opentunes.app.ui.theme.LocalOpenTunesAccent
@@ -76,7 +75,6 @@ import com.opentunes.app.ui.theme.rememberAmbientPaletteState
 @OptIn(ExperimentalComposeUiApi::class)
 @Composable
 fun MainScreen() {
-    var showSplash by remember { mutableStateOf(true) }
     var currentTab by remember { mutableStateOf(AppTab.DOWNLOAD) }
     var requestedLibraryPlaylist by remember { mutableStateOf<String?>(null) }
     val context = LocalContext.current
@@ -143,7 +141,7 @@ fun MainScreen() {
                     paletteState = ambientPaletteState,
                     modifier = Modifier.fillMaxSize()
                 ) {
-                    val backgroundOccluded = playerOpen || showSplash
+                    val backgroundOccluded = playerOpen
                     Box(
                         modifier = Modifier
                             .fillMaxSize()
@@ -319,22 +317,6 @@ fun MainScreen() {
                             ambientPaletteState = ambientPaletteState,
                             onCollapse = { MusicPlayerManager.setFullScreenPlayerVisible(false) }
                         )
-                    }
-                }
-
-                if (showSplash) {
-                    Box(
-                        modifier = Modifier
-                            .fillMaxSize()
-                            .pointerInput(Unit) {
-                                awaitPointerEventScope {
-                                    while (true) {
-                                        awaitPointerEvent(PointerEventPass.Initial).changes.forEach { it.consume() }
-                                    }
-                                }
-                            }
-                    ) {
-                        SplashScreen(onSplashFinished = { showSplash = false })
                     }
                 }
             }

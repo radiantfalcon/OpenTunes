@@ -70,6 +70,26 @@ object LibraryScanLogic {
         return relative.substring(0, slashIndex).trim().takeIf { it.isNotEmpty() }
     }
 
+    /**
+     * Produces deduplicated candidate `_data` paths for MediaStore lookups covering
+     * both `/storage/emulated/0/...` and `/sdcard/...` aliases.
+     */
+    fun candidateMediaStorePaths(rawPath: String): List<String> {
+        val trimmed = rawPath.trim()
+        if (trimmed.isEmpty()) return emptyList()
+        val normalized = normalizeAndroidStoragePath(trimmed)
+        val sdcardAlias = if (normalized.startsWith("/storage/emulated/0/")) {
+            "/sdcard/" + normalized.removePrefix("/storage/emulated/0/")
+        } else if (normalized == "/storage/emulated/0") {
+            "/sdcard"
+        } else {
+            null
+        }
+        return listOfNotNull(normalized, sdcardAlias, trimmed)
+            .filter { it.isNotEmpty() }
+            .distinct()
+    }
+
     fun isAudioFile(file: File): Boolean {
         return file.isFile && file.extension.lowercase(Locale.US) in AUDIO_EXTENSIONS
     }

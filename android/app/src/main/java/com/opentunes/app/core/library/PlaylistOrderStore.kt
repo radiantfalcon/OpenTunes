@@ -36,8 +36,12 @@ object PlaylistOrderStore {
 
     @Synchronized
     fun applyOrder(playlistKey: String, tracks: List<TrackMetadata>): List<TrackMetadata> {
-        val saved = orderMap[playlistKey].orEmpty()
-        val excluded = excludedMap[playlistKey].orEmpty()
+        val saved = orderMap[playlistKey]
+            ?: orderMap.entries.firstOrNull { it.key.equals(playlistKey, ignoreCase = true) }?.value
+            ?: emptyList()
+        val excluded = excludedMap[playlistKey]
+            ?: excludedMap.entries.firstOrNull { it.key.equals(playlistKey, ignoreCase = true) }?.value
+            ?: emptySet()
         return PlaylistOrderLogic.applyOrderAndExclusions(tracks, saved, excluded)
     }
 
@@ -96,6 +100,37 @@ object PlaylistOrderStore {
         if (orderChanged || excludedChanged) {
             _revision.value += 1
         }
+    }
+
+    @Synchronized
+    fun replaceWithExclusions(playlistKey: String, tracksToExclude: List<TrackMetadata>) {
+        if (!loaded) load()
+        val clean = playlistKey.trim()
+        if (clean.isEmpty()) return
+        var orderChanged = false
+        orderMap.keys
+            .filter { it.equals(clean, ignoreCase = true) }
+            .forEach { key ->
+                if (orderMap.remove(key) != null) orderChanged = true
+            }
+        excludedMap.keys
+            .filter { it.equals(clean, ignoreCase = true) && it != clean }
+            .forEach { excludedMap.remove(it) }
+        val keys = tracksToExclude
+            .map { PlaylistOrderLogic.trackIdentityKey(it) }
+            .filter { it.isNotBlank() }
+            .toMutableSet()
+        if (keys.isEmpty()) {
+            val removedExclusions = excludedMap.remove(clean) != null
+            if (orderChanged) persistOrders()
+            if (removedExclusions) persistExclusions()
+            if (orderChanged || removedExclusions) _revision.value += 1
+            return
+        }
+        excludedMap[clean] = keys
+        if (orderChanged) persistOrders()
+        persistExclusions()
+        _revision.value += 1
     }
 
     @Synchronized

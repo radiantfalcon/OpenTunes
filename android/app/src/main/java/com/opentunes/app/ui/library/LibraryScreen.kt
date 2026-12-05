@@ -1,7 +1,9 @@
 package com.opentunes.app.ui.library
 
+import android.app.Activity
 import androidx.activity.compose.BackHandler
 import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
@@ -100,8 +102,10 @@ import com.opentunes.app.core.config.AppConfig
 import com.opentunes.app.core.library.LibraryRepository
 import com.opentunes.app.core.library.PlaylistCatalogLogic
 import com.opentunes.app.core.library.PlaylistDeletionLogic
+import com.opentunes.app.core.library.PlaylistDeletionResult
 import com.opentunes.app.core.library.PlaylistOrderLogic
 import com.opentunes.app.core.library.PlaylistOrderStore
+import com.opentunes.app.core.library.ResolvedPlaylist
 import com.opentunes.app.core.library.UserPlaylistStore
 import com.opentunes.app.core.models.TrackMetadata
 import com.opentunes.app.service.MusicPlayerManager
@@ -134,6 +138,12 @@ private sealed class ActiveGallerySelection {
     data object AllSongs : ActiveGallerySelection()
 }
 
+private data class PendingSystemPlaylistDelete(
+    val playlistName: String,
+    val allPlaylists: Map<String, ResolvedPlaylist>,
+    val pendingPaths: Set<String>
+)
+
 @OptIn(ExperimentalFoundationApi::class, ExperimentalLayoutApi::class, ExperimentalComposeUiApi::class)
 @Composable
 fun LibraryScreen(
@@ -163,12 +173,64 @@ fun LibraryScreen(
     var showCreatePlaylist by remember { mutableStateOf(false) }
     var deleteTargetPlaylistName by remember { mutableStateOf<String?>(null) }
     var isDeletingPlaylist by remember { mutableStateOf(false) }
+    var pendingSystemDelete by remember { mutableStateOf<PendingSystemPlaylistDelete?>(null) }
     var isEditMode by remember { mutableStateOf(false) }
     var editableTracks by remember { mutableStateOf<List<TrackMetadata>>(emptyList()) }
     var hasAudioPermission by rememberSyncedAudioPermissionState {
         LibraryRepository.rescan(force = true)
     }
     var lastPermissionPromptAtMs by remember { mutableLongStateOf(0L) }
+
+    fun finishPlaylistDeletionResult(targetName: String, deleteFiles: Boolean, result: PlaylistDeletionResult) {
+        isDeletingPlaylist = false
+        deleteTargetPlaylistName = null
+        if (result.playlistDeleted &&
+            (activeGallery as? ActiveGallerySelection.Playlist)?.name
+                ?.equals(targetName, ignoreCase = true) == true
+        ) {
+            isEditMode = false
+            activeGallery = null
+        }
+        val message = when {
+            deleteFiles && result.deletedAudioCount > 0 ->
+                "Deleted \"$targetName\" (${result.deletedAudioCount} ${if (result.deletedAudioCount == 1) "song" else "songs"} removed)"
+            result.playlistDeleted ->
+                "Deleted \"$targetName\""
+            else ->
+                "Could not delete \"$targetName\""
+        }
+        LiquidFeedbackManager.show(message, FeedbackTone.DESTRUCTIVE)
+    }
+
+    val systemDeleteLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { activityResult ->
+        val pending = pendingSystemDelete
+        pendingSystemDelete = null
+        if (pending == null) {
+            isDeletingPlaylist = false
+            return@rememberLauncherForActivityResult
+        }
+        if (activityResult.resultCode == Activity.RESULT_OK) {
+            scope.launch {
+                val finalized = LibraryRepository.deletePlaylist(
+                    playlistName = pending.playlistName,
+                    deleteDownloadedFiles = true,
+                    allPlaylists = pending.allPlaylists,
+                    confirmedSystemDeletedPaths = pending.pendingPaths
+                )
+                finishPlaylistDeletionResult(pending.playlistName, true, finalized)
+            }
+        } else {
+            isDeletingPlaylist = false
+            deleteTargetPlaylistName = null
+            LibraryRepository.rescan(force = false)
+            LiquidFeedbackManager.show(
+                "Cancelled deleting \"${pending.playlistName}\"",
+                FeedbackTone.INFO
+            )
+        }
+    }
 
     val audioPermissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestPermission()
@@ -879,29 +941,34 @@ fun LibraryScreen(
         fun executeDelete(deleteFiles: Boolean) {
             if (isDeletingPlaylist) return
             isDeletingPlaylist = true
+            val snapshotPlaylists = playlistGroups
             scope.launch {
                 val result = LibraryRepository.deletePlaylist(
                     playlistName = targetPlaylistName,
                     deleteDownloadedFiles = deleteFiles,
-                    allPlaylists = playlistGroups
+                    allPlaylists = snapshotPlaylists
                 )
-                isDeletingPlaylist = false
-                deleteTargetPlaylistName = null
-                if ((activeGallery as? ActiveGallerySelection.Playlist)?.name
-                        ?.equals(targetPlaylistName, ignoreCase = true) == true
-                ) {
-                    isEditMode = false
-                    activeGallery = null
+                val intentSender = result.pendingDeleteIntentSender
+                if (intentSender != null) {
+                    deleteTargetPlaylistName = null
+                    pendingSystemDelete = PendingSystemPlaylistDelete(
+                        playlistName = targetPlaylistName,
+                        allPlaylists = snapshotPlaylists,
+                        pendingPaths = result.pendingDeletePaths
+                    )
+                    runCatching {
+                        systemDeleteLauncher.launch(IntentSenderRequest.Builder(intentSender).build())
+                    }.onFailure {
+                        pendingSystemDelete = null
+                        isDeletingPlaylist = false
+                        LiquidFeedbackManager.show(
+                            "Could not open system delete confirmation",
+                            FeedbackTone.DESTRUCTIVE
+                        )
+                    }
+                } else {
+                    finishPlaylistDeletionResult(targetPlaylistName, deleteFiles, result)
                 }
-                val message = when {
-                    deleteFiles && result.deletedAudioCount > 0 ->
-                        "Deleted \"$targetPlaylistName\" (${result.deletedAudioCount} ${if (result.deletedAudioCount == 1) "song" else "songs"} removed)"
-                    result.playlistDeleted ->
-                        "Deleted \"$targetPlaylistName\""
-                    else ->
-                        "Could not delete \"$targetPlaylistName\""
-                }
-                LiquidFeedbackManager.show(message, FeedbackTone.DESTRUCTIVE)
             }
         }
 

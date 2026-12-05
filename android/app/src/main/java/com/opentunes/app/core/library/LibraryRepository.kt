@@ -1,6 +1,7 @@
 package com.opentunes.app.core.library
 
 import android.content.Context
+import android.content.IntentSender
 import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
 import android.provider.MediaStore
@@ -34,7 +35,16 @@ data class CachedTrack(
 data class PlaylistDeletionResult(
     val playlistDeleted: Boolean,
     val deletedAudioCount: Int,
-    val deletedLrcCount: Int
+    val deletedLrcCount: Int,
+    val pendingDeleteIntentSender: IntentSender? = null,
+    val pendingDeletePaths: Set<String> = emptySet(),
+    val pendingDeleteCount: Int = 0
+)
+
+data class TrackDeletionResult(
+    val deleted: Boolean,
+    val pendingDeleteIntentSender: IntentSender? = null,
+    val pendingDeletePaths: Set<String> = emptySet()
 )
 
 object LibraryRepository {
@@ -131,24 +141,53 @@ object LibraryRepository {
         }
     }
 
-    suspend fun deleteTrack(track: TrackMetadata): Boolean = withContext(Dispatchers.IO) {
-        val path = track.sourceUrl?.takeIf { it.isNotBlank() } ?: return@withContext false
+    suspend fun deleteTrack(
+        track: TrackMetadata,
+        confirmedSystemDeletedPaths: Set<String> = emptySet()
+    ): TrackDeletionResult = withContext(Dispatchers.IO) {
+        val path = track.sourceUrl?.takeIf { it.isNotBlank() }
+            ?: return@withContext TrackDeletionResult(deleted = false)
         val baseDir = File(AppConfig.options.value.outputDir).canonicalFile
         val file = File(path).canonicalFile
 
         if (!PlaylistOrderLogic.isPathInsideDirectory(baseDir, file)) {
-            return@withContext false
+            return@withContext TrackDeletionResult(deleted = false)
         }
-        if (!file.exists() || !file.isFile) {
-            return@withContext false
+
+        val normalizedConfirmed = confirmedSystemDeletedPaths
+            .map { LibraryScanLogic.normalizeAndroidStoragePath(it).lowercase() }
+            .toSet()
+        val isConfirmedGone = !file.exists() &&
+            (LibraryScanLogic.normalizeAndroidStoragePath(path).lowercase() in normalizedConfirmed ||
+                LibraryScanLogic.normalizeAndroidStoragePath(file.absolutePath).lowercase() in normalizedConfirmed)
+
+        if (!isConfirmedGone && (!file.exists() || !file.isFile)) {
+            return@withContext TrackDeletionResult(deleted = false)
         }
-        if (!file.delete()) {
-            return@withContext false
+
+        if (!isConfirmedGone) {
+            val batch = ScopedMediaStoreHelper.deleteAudioFilesOrRequestPermission(
+                context = if (::appContext.isInitialized) appContext else null,
+                files = listOf(file)
+            )
+            if (batch.pendingIntentSender != null) {
+                return@withContext TrackDeletionResult(
+                    deleted = false,
+                    pendingDeleteIntentSender = batch.pendingIntentSender,
+                    pendingDeletePaths = batch.pendingPaths + path
+                )
+            }
+            if (file.exists()) {
+                return@withContext TrackDeletionResult(deleted = false)
+            }
         }
 
         val lrcFile = File(file.parentFile, "${file.nameWithoutExtension}.lrc")
         if (lrcFile.exists() && PlaylistOrderLogic.isPathInsideDirectory(baseDir, lrcFile)) {
-            lrcFile.delete()
+            ScopedMediaStoreHelper.tryDeleteSidecarFile(
+                context = if (::appContext.isInitialized) appContext else null,
+                file = lrcFile
+            )
         }
 
         mutationMutex.withLock {
@@ -160,6 +199,7 @@ object LibraryRepository {
             _tracks.value = updated
             _trackCount.value = updated.size
         }
+        persistIndex()
 
         PlaylistOrderStore.removeGlobally(track)
         UserPlaylistStore.removeTrackGlobally(track)
@@ -169,7 +209,7 @@ object LibraryRepository {
         if (::appContext.isInitialized) {
             MediaScannerConnection.scanFile(appContext, arrayOf(file.absolutePath), null, null)
         }
-        true
+        TrackDeletionResult(deleted = true)
     }
 
     suspend fun removeTrackFromPlaylist(playlistName: String, track: TrackMetadata): Boolean = withContext(Dispatchers.IO) {
@@ -241,7 +281,8 @@ object LibraryRepository {
     suspend fun deletePlaylist(
         playlistName: String,
         deleteDownloadedFiles: Boolean,
-        allPlaylists: Map<String, ResolvedPlaylist>
+        allPlaylists: Map<String, ResolvedPlaylist>,
+        confirmedSystemDeletedPaths: Set<String> = emptySet()
     ): PlaylistDeletionResult = withContext(Dispatchers.IO) {
         val cleanName = playlistName.trim()
         if (cleanName.isEmpty()) {
@@ -268,6 +309,7 @@ object LibraryRepository {
         } else {
             null
         }
+        val ctx = if (::appContext.isInitialized) appContext else null
 
         var deletedAudioCount = 0
         var deletedLrcCount = 0
@@ -284,41 +326,75 @@ object LibraryRepository {
             }
             .toSet()
 
-        for (track in plan.tracksToDeleteFromDisk) {
-            val rawPath = track.sourceUrl?.takeIf { it.isNotBlank() } ?: continue
-            val file = runCatching { File(rawPath).canonicalFile }.getOrNull() ?: continue
-            if (!PlaylistOrderLogic.isPathInsideDirectory(baseDir, file)) continue
+        if (deleteDownloadedFiles && plan.tracksToDeleteFromDisk.isNotEmpty()) {
+            val candidateEntries = plan.tracksToDeleteFromDisk.mapNotNull { track ->
+                val rawPath = track.sourceUrl?.takeIf { it.isNotBlank() } ?: return@mapNotNull null
+                val file = runCatching { File(rawPath).canonicalFile }.getOrNull() ?: return@mapNotNull null
+                if (!PlaylistOrderLogic.isPathInsideDirectory(baseDir, file)) return@mapNotNull null
+                Triple(track, rawPath, file)
+            }
 
-            val lrcCandidates = collectSafeLrcFilesToDelete(
-                audioFile = file,
-                rawPath = rawPath,
-                track = track,
-                baseDir = baseDir,
-                plannedDeleteCanonicalPaths = plannedDeleteCanonicalPaths
+            val existingFiles = candidateEntries.map { it.third }.filter { it.exists() && it.isFile }
+            val batch = if (existingFiles.isNotEmpty() && confirmedSystemDeletedPaths.isEmpty()) {
+                ScopedMediaStoreHelper.deleteAudioFilesOrRequestPermission(ctx, existingFiles)
+            } else if (existingFiles.isNotEmpty()) {
+                val directCount = existingFiles.count { runCatching { it.delete() }.getOrDefault(false) || !it.exists() }
+                ScopedDeleteBatchResult(directCount, emptySet(), null, emptySet())
+            } else {
+                ScopedDeleteBatchResult(0, emptySet(), null, emptySet())
+            }
+
+            if (batch.pendingIntentSender != null) {
+                val pendingCandidates = batch.pendingPaths + candidateEntries
+                    .flatMap { listOf(it.second, it.third.absolutePath) }
+                return@withContext PlaylistDeletionResult(
+                    playlistDeleted = false,
+                    deletedAudioCount = batch.deletedCount,
+                    deletedLrcCount = 0,
+                    pendingDeleteIntentSender = batch.pendingIntentSender,
+                    pendingDeletePaths = pendingCandidates,
+                    pendingDeleteCount = batch.pendingPaths.size
+                )
+            }
+
+            val currentlyExisting = candidateEntries
+                .filter { it.third.exists() }
+                .flatMap { listOf(it.second, it.third.absolutePath) }
+                .toSet()
+            deletedAudioCount = PlaylistDeletionLogic.countRemovedAudioTracks(
+                plannedPaths = candidateEntries.map { it.third.absolutePath },
+                currentlyExistingPaths = currentlyExisting,
+                directlyDeletedCount = batch.deletedCount,
+                confirmedSystemDeletedPaths = confirmedSystemDeletedPaths
             )
 
-            val existedBefore = file.exists() && file.isFile
-            val audioDeleted = if (existedBefore) file.delete() else false
-            if (audioDeleted) {
-                deletedAudioCount++
-            }
-            if (audioDeleted || !file.exists()) {
-                deletedPaths.add(rawPath)
-                deletedPaths.add(file.absolutePath)
-                scannedPaths.add(file.absolutePath)
-                tracksDeletedFromDisk.add(track)
-                track.coverUrl?.takeIf { it.isNotBlank() }?.let { candidateCoverPaths.add(it) }
+            for ((track, rawPath, file) in candidateEntries) {
+                if (!file.exists()) {
+                    val lrcCandidates = collectSafeLrcFilesToDelete(
+                        audioFile = file,
+                        rawPath = rawPath,
+                        track = track,
+                        baseDir = baseDir,
+                        plannedDeleteCanonicalPaths = plannedDeleteCanonicalPaths
+                    )
+                    deletedPaths.add(rawPath)
+                    deletedPaths.add(file.absolutePath)
+                    scannedPaths.add(file.absolutePath)
+                    tracksDeletedFromDisk.add(track)
+                    track.coverUrl?.takeIf { it.isNotBlank() }?.let { candidateCoverPaths.add(it) }
 
-                for (lrcFile in lrcCandidates) {
-                    if (lrcFile.exists() && lrcFile.isFile && lrcFile.delete()) {
-                        deletedLrcCount++
-                        scannedPaths.add(lrcFile.absolutePath)
+                    for (lrcFile in lrcCandidates) {
+                        if (ScopedMediaStoreHelper.tryDeleteSidecarFile(ctx, lrcFile)) {
+                            deletedLrcCount++
+                            scannedPaths.add(lrcFile.absolutePath)
+                        }
                     }
                 }
             }
         }
 
         val movedTrackUpdates = mutableMapOf<String, TrackMetadata>()
+        val unmovedPlaylistTracks = mutableListOf<TrackMetadata>()
         if (playlistDir != null && playlistDir.exists() && playlistDir.isDirectory) {
             if (!deleteDownloadedFiles) {
                 val remainingAudio = playlistDir.walkTopDown()
@@ -348,24 +424,7 @@ object LibraryRepository {
                             runCatching { File(it.key).canonicalPath == oldPath }.getOrDefault(false)
                         }?.let { cache.remove(it.key) }
 
-                        val baseMeta = cached?.metadata
-                            ?: _tracks.value.firstOrNull {
-                                it.sourceUrl == oldPath ||
-                                    runCatching { it.sourceUrl?.let { s -> File(s).canonicalPath } == oldPath }
-                                        .getOrDefault(false)
-                            }
-                            ?: if (::appContext.isInitialized) {
-                                fastMetadataFromFile(destFile)
-                            } else {
-                                TrackMetadata(
-                                    title = destFile.nameWithoutExtension,
-                                    artists = listOf("Unknown Artist"),
-                                    sourceUrl = destFile.absolutePath,
-                                    sourceId = destFile.absolutePath,
-                                    sourceProvider = "local"
-                                )
-                            }
-
+                        val baseMeta = resolveTrackMetaForMove(cached, oldPath, destFile)
                         val updatedTrack = baseMeta.copy(
                             sourceUrl = destFile.absolutePath,
                             sourceId = destFile.absolutePath
@@ -376,13 +435,17 @@ object LibraryRepository {
                         scannedPaths.add(destFile.absolutePath)
                         RecentlyPlayedManager.updateTrackPath(oldPath, updatedTrack)
                         MusicPlayerManager.updateTrackPath(oldPath, updatedTrack)
+                    } else {
+                        val existingMeta = resolveTrackMetaForMove(cache[oldPath], oldPath, oldCanonical)
+                        unmovedPlaylistTracks.add(existingMeta)
                     }
                 }
             }
             cleanupLeftoverPlaylistSidecars(
                 playlistDir = playlistDir,
                 baseDir = baseDir,
-                removeOrphanLrc = deleteDownloadedFiles
+                removeOrphanLrc = deleteDownloadedFiles,
+                context = ctx
             )
             deleteEmptyDirectoriesRecursively(playlistDir, baseDir)
         }
@@ -413,7 +476,11 @@ object LibraryRepository {
         }
 
         val removedUserRecord = UserPlaylistStore.deletePlaylist(cleanName)
-        PlaylistOrderStore.removePlaylist(cleanName)
+        if (deleteDownloadedFiles || unmovedPlaylistTracks.isEmpty()) {
+            PlaylistOrderStore.removePlaylist(cleanName)
+        } else {
+            PlaylistOrderStore.replaceWithExclusions(cleanName, unmovedPlaylistTracks)
+        }
         RecentlyPlayedManager.removePlaylistAndAwait(cleanName)
 
         for (deletedTrack in tracksDeletedFromDisk) {
@@ -453,11 +520,43 @@ object LibraryRepository {
 
         val existedInPlaylists = allPlaylists.keys.any { it.equals(cleanName, ignoreCase = true) } ||
             allPlaylists.values.any { it.name.equals(cleanName, ignoreCase = true) }
+        val unremovedFromDisk = if (deleteDownloadedFiles) {
+            plan.tracksToDeleteFromDisk.any { t ->
+                val src = t.sourceUrl
+                !src.isNullOrBlank() && File(src).exists()
+            }
+        } else {
+            false
+        }
         PlaylistDeletionResult(
-            playlistDeleted = existedInPlaylists || removedUserRecord != null || playlistDir != null,
+            playlistDeleted = !unremovedFromDisk && (existedInPlaylists || removedUserRecord != null || playlistDir != null),
             deletedAudioCount = deletedAudioCount,
             deletedLrcCount = deletedLrcCount
         )
+    }
+
+    private fun resolveTrackMetaForMove(
+        cached: CachedTrack?,
+        oldPath: String,
+        targetFile: File
+    ): TrackMetadata {
+        return cached?.metadata
+            ?: _tracks.value.firstOrNull {
+                it.sourceUrl == oldPath ||
+                    runCatching { it.sourceUrl?.let { s -> File(s).canonicalPath } == oldPath }
+                        .getOrDefault(false)
+            }
+            ?: if (::appContext.isInitialized) {
+                fastMetadataFromFile(targetFile)
+            } else {
+                TrackMetadata(
+                    title = targetFile.nameWithoutExtension,
+                    artists = listOf("Unknown Artist"),
+                    sourceUrl = targetFile.absolutePath,
+                    sourceId = targetFile.absolutePath,
+                    sourceProvider = "local"
+                )
+            }
     }
 
     private fun resolvePlaylistFolder(baseDir: File, playlistName: String): File? {
@@ -509,7 +608,8 @@ object LibraryRepository {
     private fun cleanupLeftoverPlaylistSidecars(
         playlistDir: File,
         baseDir: File,
-        removeOrphanLrc: Boolean
+        removeOrphanLrc: Boolean,
+        context: Context?
     ) {
         if (!playlistDir.exists() || !playlistDir.isDirectory) return
         if (!PlaylistOrderLogic.isPathInsideDirectory(baseDir, playlistDir)) return
@@ -525,7 +625,7 @@ object LibraryRepository {
                             sibling.nameWithoutExtension.equals(file.nameWithoutExtension, ignoreCase = true)
                     } == true
                     if (!hasSiblingAudio) {
-                        file.delete()
+                        ScopedMediaStoreHelper.tryDeleteSidecarFile(context, file)
                     }
                 }
             }

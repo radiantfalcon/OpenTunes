@@ -1,5 +1,9 @@
 package com.opentunes.app.ui.components
 
+import android.app.Activity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.IntentSenderRequest
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
 import androidx.compose.animation.core.snap
 import androidx.compose.animation.fadeIn
@@ -109,6 +113,12 @@ import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.launch
 import java.io.File
 
+private data class PendingSystemTrackDelete(
+    val targetTrack: TrackMetadata,
+    val displayTitle: String,
+    val pendingPaths: Set<String>
+)
+
 enum class PlaylistPickerMode {
     ADD_ONLY,
     ADD_AND_DOWNLOAD
@@ -129,6 +139,39 @@ fun TrackActionSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
     var confirmDelete by remember(track.sourceUrl, track.sourceId) { mutableStateOf(false) }
     var isProcessingDelete by remember { mutableStateOf(false) }
+    var pendingSystemTrackDelete by remember { mutableStateOf<PendingSystemTrackDelete?>(null) }
+
+    val systemTrackDeleteLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.StartIntentSenderForResult()
+    ) { activityResult ->
+        val pending = pendingSystemTrackDelete
+        pendingSystemTrackDelete = null
+        if (pending == null) {
+            isProcessingDelete = false
+            return@rememberLauncherForActivityResult
+        }
+        if (activityResult.resultCode == Activity.RESULT_OK) {
+            scope.launch {
+                val res = LibraryRepository.deleteTrack(
+                    track = pending.targetTrack,
+                    confirmedSystemDeletedPaths = pending.pendingPaths
+                )
+                isProcessingDelete = false
+                if (res.deleted) {
+                    onPlaylistMutated?.invoke()
+                    LiquidFeedbackManager.show("Deleted \"${pending.displayTitle}\"", FeedbackTone.DESTRUCTIVE)
+                    onDismiss()
+                } else {
+                    LiquidFeedbackManager.show("Could not delete file", FeedbackTone.DESTRUCTIVE)
+                    onDismiss()
+                }
+            }
+        } else {
+            isProcessingDelete = false
+            confirmDelete = false
+            LiquidFeedbackManager.show("Deletion cancelled", FeedbackTone.INFO)
+        }
+    }
 
     val cleanPlaylistName = remember(playlistName) {
         playlistName?.trim()?.takeIf { it.isNotEmpty() }
@@ -455,33 +498,68 @@ fun TrackActionSheet(
                                                     onClick = {
                                                         isProcessingDelete = true
                                                         scope.launch {
-                                                            val deleted = if (isDownloaded) {
-                                                                LibraryRepository.deleteTrack(resolvedTrack)
-                                                            } else if (cleanPlaylistName != null) {
-                                                                PlaylistTrackOps.deleteNonDownloadedTrackFromPlaylist(
-                                                                    cleanPlaylistName,
-                                                                    track
-                                                                )
-                                                            } else {
-                                                                false
-                                                            }
-                                                            if (deleted) {
-                                                                onPlaylistMutated?.invoke()
-                                                                LiquidFeedbackManager.show(
-                                                                    "Deleted \"${track.title}\"",
-                                                                    FeedbackTone.DESTRUCTIVE
-                                                                )
-                                                            } else {
-                                                                LiquidFeedbackManager.show(
-                                                                    if (isDownloaded) {
-                                                                        "Could not delete file"
+                                                            if (isDownloaded) {
+                                                                val res = LibraryRepository.deleteTrack(resolvedTrack)
+                                                                val sender = res.pendingDeleteIntentSender
+                                                                if (sender != null) {
+                                                                    pendingSystemTrackDelete = PendingSystemTrackDelete(
+                                                                        targetTrack = resolvedTrack,
+                                                                        displayTitle = track.title,
+                                                                        pendingPaths = res.pendingDeletePaths
+                                                                    )
+                                                                    runCatching {
+                                                                        systemTrackDeleteLauncher.launch(
+                                                                            IntentSenderRequest.Builder(sender).build()
+                                                                        )
+                                                                    }.onFailure {
+                                                                        pendingSystemTrackDelete = null
+                                                                        isProcessingDelete = false
+                                                                        LiquidFeedbackManager.show(
+                                                                            "Could not delete file",
+                                                                            FeedbackTone.DESTRUCTIVE
+                                                                        )
+                                                                        onDismiss()
+                                                                    }
+                                                                } else {
+                                                                    isProcessingDelete = false
+                                                                    if (res.deleted) {
+                                                                        onPlaylistMutated?.invoke()
+                                                                        LiquidFeedbackManager.show(
+                                                                            "Deleted \"${track.title}\"",
+                                                                            FeedbackTone.DESTRUCTIVE
+                                                                        )
                                                                     } else {
-                                                                        "Could not delete track"
-                                                                    },
-                                                                    FeedbackTone.DESTRUCTIVE
-                                                                )
+                                                                        LiquidFeedbackManager.show(
+                                                                            "Could not delete file",
+                                                                            FeedbackTone.DESTRUCTIVE
+                                                                        )
+                                                                    }
+                                                                    onDismiss()
+                                                                }
+                                                            } else {
+                                                                val deleted = if (cleanPlaylistName != null) {
+                                                                    PlaylistTrackOps.deleteNonDownloadedTrackFromPlaylist(
+                                                                        cleanPlaylistName,
+                                                                        track
+                                                                    )
+                                                                } else {
+                                                                    false
+                                                                }
+                                                                isProcessingDelete = false
+                                                                if (deleted) {
+                                                                    onPlaylistMutated?.invoke()
+                                                                    LiquidFeedbackManager.show(
+                                                                        "Deleted \"${track.title}\"",
+                                                                        FeedbackTone.DESTRUCTIVE
+                                                                    )
+                                                                } else {
+                                                                    LiquidFeedbackManager.show(
+                                                                        "Could not delete track",
+                                                                        FeedbackTone.DESTRUCTIVE
+                                                                    )
+                                                                }
+                                                                onDismiss()
                                                             }
-                                                            onDismiss()
                                                         }
                                                     }
                                                 )

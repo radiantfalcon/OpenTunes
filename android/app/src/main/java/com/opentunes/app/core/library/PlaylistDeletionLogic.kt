@@ -130,4 +130,17 @@ object PlaylistDeletionLogic {
         val resolved = LrcParser.resolveLocalLrcFile(audioFile)?.path
         return listOfNotNull(primary, resolved).distinct()
     }
+
+    fun countRemovedAudioTracks(
+        plannedPaths: Collection<String>,
+        currentlyExistingPaths: Set<String>,
+        directlyDeletedCount: Int,
+        confirmedSystemDeletedPaths: Set<String>
+    ): Int {
+        if (plannedPaths.isEmpty()) return directlyDeletedCount
+        val confirmedRemoved = confirmedSystemDeletedPaths.count { path ->
+            path !in currentlyExistingPaths
+        }
+        return (directlyDeletedCount + confirmedRemoved).coerceAtMost(plannedPaths.size)
+    }
 }

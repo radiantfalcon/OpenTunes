@@ -1,8 +1,5 @@
 package com.opentunes.app.ui
 
-import android.Manifest
-import android.content.pm.PackageManager
-import android.os.Build
 import androidx.activity.compose.rememberLauncherForActivityResult
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
@@ -52,11 +49,12 @@ import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.semantics.clearAndSetSemantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.zIndex
-import androidx.core.content.ContextCompat
 import com.opentunes.app.core.library.LibraryRepository
 import com.opentunes.app.core.library.RecentlyPlayedManager
 import com.opentunes.app.service.MusicPlayerManager
+import com.opentunes.app.ui.components.AudioPermissionHelper
 import com.opentunes.app.ui.components.LiquidFeedbackPill
+import com.opentunes.app.ui.components.rememberSyncedAudioPermissionState
 import com.opentunes.app.ui.download.DownloadScreen
 import com.opentunes.app.ui.library.LibraryScreen
 import com.opentunes.app.ui.navigation.AppTab
@@ -88,26 +86,26 @@ fun MainScreen() {
         ?: recentTracks.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl
         ?: libraryTracks.firstOrNull { !it.coverUrl.isNullOrBlank() }?.coverUrl
 
+    var hasAudioPermission by rememberSyncedAudioPermissionState {
+        LibraryRepository.rescan(force = true)
+    }
+
     val permissionLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.RequestMultiplePermissions()
-    ) { _ -> }
+    ) { _ ->
+        val grantedNow = AudioPermissionHelper.hasAudioLibraryPermission(context)
+        hasAudioPermission = grantedNow
+        if (grantedNow) {
+            LibraryRepository.rescan(force = true)
+        }
+    }
 
     LaunchedEffect(Unit) {
-        val permissions = mutableListOf<String>()
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
-                permissions.add(Manifest.permission.POST_NOTIFICATIONS)
-            }
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_MEDIA_AUDIO) != PackageManager.PERMISSION_GRANTED) {
-                permissions.add(Manifest.permission.READ_MEDIA_AUDIO)
-            }
-        } else {
-            if (ContextCompat.checkSelfPermission(context, Manifest.permission.READ_EXTERNAL_STORAGE) != PackageManager.PERMISSION_GRANTED) {
-                permissions.add(Manifest.permission.READ_EXTERNAL_STORAGE)
-            }
-        }
+        val permissions = AudioPermissionHelper.missingStartupPermissions(context)
         if (permissions.isNotEmpty()) {
-            permissionLauncher.launch(permissions.toTypedArray())
+            permissionLauncher.launch(permissions)
+        } else if (AudioPermissionHelper.hasAudioLibraryPermission(context) && libraryTracks.isEmpty()) {
+            LibraryRepository.rescan(force = false)
         }
         // Pre-initialize ExoPlayer service after initial UI frame so first click dispatches instantaneously.
         kotlinx.coroutines.delay(350L)

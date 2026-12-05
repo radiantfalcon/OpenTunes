@@ -197,17 +197,12 @@ object PlaylistCatalogLogic {
         userPlaylists: List<UserPlaylistRecord>,
         applyOrder: (playlistName: String, tracks: List<TrackMetadata>) -> List<TrackMetadata>
     ): Map<String, ResolvedPlaylist> {
-        val normalizedBase = baseOutputDir.trimEnd('/', '\\')
         val folderGroups = linkedMapOf<String, MutableList<TrackMetadata>>()
 
         for (t in downloadedTracks) {
             val path = t.sourceUrl ?: continue
-            val f = File(path)
-            val parent = f.parentFile ?: continue
-            val parentPath = parent.absolutePath.trimEnd('/', '\\')
-            if (!parentPath.equals(normalizedBase, ignoreCase = true) && parent.name.isNotBlank()) {
-                folderGroups.getOrPut(parent.name) { mutableListOf() }.add(t)
-            }
+            val folderName = LibraryScanLogic.resolvePlaylistFolderName(path, baseOutputDir) ?: continue
+            folderGroups.getOrPut(folderName) { mutableListOf() }.add(t)
         }
 
         val libraryIndex = if (userPlaylists.isNotEmpty() && downloadedTracks.isNotEmpty()) {

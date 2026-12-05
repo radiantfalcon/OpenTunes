@@ -58,8 +58,6 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
-import androidx.compose.ui.focus.FocusRequester
-import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
@@ -162,7 +160,6 @@ fun DownloadScreen(
 
     val context = LocalContext.current
     val focusManager = LocalFocusManager.current
-    val searchFocusRequester = remember { FocusRequester() }
     val accent = LocalOpenTunesAccent.current
     val reducedMotion = LocalReducedMotion.current
     var feedActionTargetTrack by remember { mutableStateOf<TrackMetadata?>(null) }
@@ -269,7 +266,6 @@ fun DownloadScreen(
                     onValueChange = { searchQuery = it },
                     modifier = Modifier
                         .fillMaxWidth()
-                        .focusRequester(searchFocusRequester)
                         .onFocusChanged { isFocused = it.isFocused }
                         .semantics {
                             contentDescription = "Paste Spotify or YouTube link, or search tracks"
@@ -355,9 +351,6 @@ fun DownloadScreen(
                     onOpenPlaylist = onOpenPlaylist,
                     onTrackLongPress = { track ->
                         feedActionTargetTrack = track
-                    },
-                    onEmptyActionClick = {
-                        searchFocusRequester.requestFocus()
                     }
                 )
             }

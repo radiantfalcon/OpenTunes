@@ -315,10 +315,7 @@ object DownloadManager {
                     }
                 } catch (_: Exception) {}
             }
-            task.status.value = TrackStatus.SKIPPED
-            task.progressPercent.value = 100f
-            task.outputPath.value = destFile.absolutePath
-            checkAllFinished()
+            registerSkippedExistingFile(destFile, task)
             return
         }
 
@@ -466,6 +463,30 @@ object DownloadManager {
             jobMap.remove(task.id)
             checkAllFinished()
         }
+    }
+
+    internal fun registerSkippedExistingFile(
+        destFile: File,
+        task: DownloadTask,
+        notifyLibrary: (File, TrackMetadata) -> Unit = { file, meta ->
+            LibraryRepository.notifyFileDownloaded(file, meta)
+        }
+    ) {
+        task.status.value = TrackStatus.SKIPPED
+        task.progressPercent.value = 100f
+        task.outputPath.value = destFile.absolutePath
+        task.speedStr.value = ""
+        task.etaStr.value = ""
+        notifyLibrary(destFile, task.track)
+        if (::appContext.isInitialized) {
+            MediaScannerConnection.scanFile(
+                appContext,
+                arrayOf(destFile.absolutePath),
+                null,
+                null
+            )
+        }
+        checkAllFinished()
     }
 
     private suspend fun completeDownloadedTrack(

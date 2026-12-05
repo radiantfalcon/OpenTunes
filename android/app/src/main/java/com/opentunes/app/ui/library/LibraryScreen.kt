@@ -1,6 +1,8 @@
 package com.opentunes.app.ui.library
 
 import androidx.activity.compose.BackHandler
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.Animatable
 import androidx.compose.animation.core.spring
 import androidx.compose.foundation.ExperimentalFoundationApi
@@ -60,6 +62,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.collectAsState
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
@@ -102,17 +105,20 @@ import com.opentunes.app.core.library.PlaylistOrderStore
 import com.opentunes.app.core.library.UserPlaylistStore
 import com.opentunes.app.core.models.TrackMetadata
 import com.opentunes.app.service.MusicPlayerManager
+import com.opentunes.app.ui.components.AudioPermissionHelper
 import com.opentunes.app.ui.components.CreatePlaylistSheet
 import com.opentunes.app.ui.components.FeedbackTone
 import com.opentunes.app.ui.components.LiquidFeedbackManager
 import com.opentunes.app.ui.components.TrackActionSheet
 import com.opentunes.app.ui.components.UnifiedSongRow
+import com.opentunes.app.ui.components.rememberSyncedAudioPermissionState
 import com.opentunes.app.ui.theme.CrimsonAlert
 import com.opentunes.app.ui.theme.DarkCardElevated
 import com.opentunes.app.ui.theme.DarkPanelSurface
 import com.opentunes.app.ui.theme.Glassmorphism
 import com.opentunes.app.ui.theme.LocalOpenTunesAccent
 import com.opentunes.app.ui.theme.LocalReducedMotion
+import com.opentunes.app.ui.theme.OnAccent
 import com.opentunes.app.ui.theme.PanelBorderStrong
 import com.opentunes.app.ui.theme.PanelBorderSubtle
 import com.opentunes.app.ui.theme.TextPrimary
@@ -159,6 +165,31 @@ fun LibraryScreen(
     var isDeletingPlaylist by remember { mutableStateOf(false) }
     var isEditMode by remember { mutableStateOf(false) }
     var editableTracks by remember { mutableStateOf<List<TrackMetadata>>(emptyList()) }
+    var hasAudioPermission by rememberSyncedAudioPermissionState {
+        LibraryRepository.rescan(force = true)
+    }
+    var lastPermissionPromptAtMs by remember { mutableLongStateOf(0L) }
+
+    val audioPermissionLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.RequestPermission()
+    ) { granted ->
+        hasAudioPermission = granted || AudioPermissionHelper.hasAudioLibraryPermission(context)
+        if (hasAudioPermission) {
+            LibraryRepository.rescan(force = true)
+        } else {
+            val elapsedMs = System.currentTimeMillis() - lastPermissionPromptAtMs
+            val audioPerm = AudioPermissionHelper.audioLibraryPermission()
+            if (elapsedMs < 350L && !AudioPermissionHelper.shouldShowRationale(context, audioPerm)) {
+                AudioPermissionHelper.openAppSettings(context)
+            }
+        }
+    }
+
+    LaunchedEffect(isTabActive, hasAudioPermission) {
+        if (isTabActive && hasAudioPermission && downloadedTracks.isEmpty() && !isScanning) {
+            LibraryRepository.rescan(force = false)
+        }
+    }
 
     BackHandler(enabled = isTabActive && (activeGallery != null || isEditMode)) {
         if (isEditMode) {
@@ -372,7 +403,11 @@ fun LibraryScreen(
                                 horizontalAlignment = Alignment.CenterHorizontally
                             ) {
                                 Text(
-                                    text = if (isScanning) "Scanning music library..." else "No music in library yet",
+                                    text = when {
+                                        isScanning -> "Scanning music library..."
+                                        !hasAudioPermission -> "Music permission required"
+                                        else -> "No music in library yet"
+                                    },
                                     color = TextPrimary,
                                     fontSize = 17.sp,
                                     fontWeight = FontWeight.SemiBold,
@@ -381,11 +416,36 @@ fun LibraryScreen(
                                 if (!isScanning) {
                                     Spacer(modifier = Modifier.height(6.dp))
                                     Text(
-                                        text = "Download tracks from Download or tap + above to create a playlist.",
+                                        text = if (!hasAudioPermission) {
+                                            "Allow audio access to load your existing songs and playlists from Music/OpenTunes."
+                                        } else {
+                                            "Download tracks from Download or tap + above to create a playlist."
+                                        },
                                         color = TextSecondary,
                                         fontSize = 13.sp,
                                         textAlign = TextAlign.Center
                                     )
+                                    if (!hasAudioPermission) {
+                                        Spacer(modifier = Modifier.height(14.dp))
+                                        Button(
+                                            onClick = {
+                                                lastPermissionPromptAtMs = System.currentTimeMillis()
+                                                audioPermissionLauncher.launch(AudioPermissionHelper.audioLibraryPermission())
+                                            },
+                                            shape = CircleShape,
+                                            colors = ButtonDefaults.buttonColors(
+                                                containerColor = accent,
+                                                contentColor = OnAccent
+                                            ),
+                                            modifier = Modifier.defaultMinSize(minHeight = 48.dp)
+                                        ) {
+                                            Text(
+                                                text = "Allow audio access",
+                                                fontSize = 13.sp,
+                                                fontWeight = FontWeight.Bold
+                                            )
+                                        }
+                                    }
                                 }
                             }
                         }

@@ -3,6 +3,7 @@ package com.opentunes.app.core.library
 import android.content.Context
 import android.media.MediaMetadataRetriever
 import android.media.MediaScannerConnection
+import android.provider.MediaStore
 import com.opentunes.app.core.config.AppConfig
 import com.opentunes.app.core.download.DownloadManager
 import com.opentunes.app.core.lyrics.LrcParser
@@ -22,6 +23,7 @@ import org.json.JSONArray
 import org.json.JSONObject
 import java.io.File
 import java.util.concurrent.ConcurrentHashMap
+import java.util.concurrent.atomic.AtomicBoolean
 
 data class CachedTrack(
     val lastModified: Long,
@@ -38,6 +40,9 @@ data class PlaylistDeletionResult(
 object LibraryRepository {
     private val scope = CoroutineScope(SupervisorJob() + Dispatchers.IO)
     private val mutationMutex = Mutex()
+    private val scanMutex = Mutex()
+    private val pendingRescan = AtomicBoolean(false)
+    private val pendingForceRescan = AtomicBoolean(false)
     private lateinit var appContext: Context
 
     private val _tracks = MutableStateFlow<List<TrackMetadata>>(emptyList())
@@ -50,7 +55,7 @@ object LibraryRepository {
     val trackCount = _trackCount.asStateFlow()
 
     private val cache = ConcurrentHashMap<String, CachedTrack>()
-    private val audioExtensions = setOf("mp3", "flac", "opus", "wav", "m4a", "ogg")
+    private val audioExtensions = LibraryScanLogic.AUDIO_EXTENSIONS
     private const val INDEX_FILE_NAME = "opentunes_library_index_v1.json"
 
     private class IndexedTracksSnapshot(
@@ -554,76 +559,142 @@ object LibraryRepository {
     }
 
     private suspend fun scanInternal(force: Boolean) = withContext(Dispatchers.IO) {
-        if (_isScanning.value) return@withContext
+        pendingRescan.set(true)
+        if (force) {
+            pendingForceRescan.set(true)
+        }
+        if (!scanMutex.tryLock()) {
+            return@withContext
+        }
         _isScanning.value = true
         try {
-            val outputDir = AppConfig.options.value.outputDir
-            val baseDir = File(outputDir)
-
-            if (!baseDir.exists() || !baseDir.isDirectory) {
-                mutationMutex.withLock {
-                    _tracks.value = emptyList()
-                    _trackCount.value = 0
-                }
-                return@withContext
+            while (pendingRescan.getAndSet(false)) {
+                val passForce = pendingForceRescan.getAndSet(false)
+                performScanPass(passForce)
             }
-
-            val files = baseDir.walkTopDown()
-                .filter { it.isFile && it.extension.lowercase() in audioExtensions }
-                .toList()
-
-            val initialTracks = mutableListOf<TrackMetadata>()
-            val filesToEnrich = mutableListOf<File>()
-
-            for (f in files) {
-                val cached = cache[f.absolutePath]
-                if (!force && cached != null && cached.lastModified == f.lastModified() && cached.fileSize == f.length()) {
-                    initialTracks.add(cached.metadata)
-                } else {
-                    initialTracks.add(fastMetadataFromFile(f))
-                    filesToEnrich.add(f)
-                }
-            }
-
-            val fastSorted = sortFiles(initialTracks)
-            val changedFast = _tracks.value != fastSorted
-            if (changedFast) {
-                mutationMutex.withLock {
-                    _tracks.value = fastSorted
-                    _trackCount.value = fastSorted.size
-                }
-            }
-
-            if (filesToEnrich.isEmpty()) {
-                if (changedFast) persistIndex()
-                return@withContext
-            }
-
-            val enrichedMap = mutableMapOf<String, TrackMetadata>()
-            for (f in filesToEnrich) {
-                if (!f.exists()) continue
-                val enriched = enrichFile(f)
-                cache[f.absolutePath] = CachedTrack(f.lastModified(), f.length(), enriched)
-                enrichedMap[f.absolutePath] = enriched
-            }
-
-            mutationMutex.withLock {
-                val finalList = _tracks.value.mapNotNull { track ->
-                    val path = track.sourceUrl
-                    if (path != null && !File(path).exists()) {
-                        null
-                    } else {
-                        enrichedMap[path] ?: track
-                    }
-                }
-                val finalSorted = sortFiles(finalList)
-                _tracks.value = finalSorted
-                _trackCount.value = finalSorted.size
-            }
-            persistIndex()
         } finally {
             _isScanning.value = false
+            scanMutex.unlock()
         }
+    }
+
+    private suspend fun performScanPass(force: Boolean) {
+        val outputDir = AppConfig.options.value.outputDir
+        val normalizedOutputDir = LibraryScanLogic.normalizeAndroidStoragePath(outputDir)
+        val candidateDirs = listOf(File(outputDir), File(normalizedOutputDir))
+            .distinctBy { it.absolutePath }
+
+        val walkedPaths = candidateDirs
+            .filter { it.exists() && it.isDirectory }
+            .flatMap { dir ->
+                runCatching {
+                    dir.walkTopDown()
+                        .filter { LibraryScanLogic.isAudioFile(it) }
+                        .map { it.absolutePath }
+                        .toList()
+                }.getOrDefault(emptyList())
+            }
+
+        val mediaStorePaths = queryMediaStoreAudioInDirectory(normalizedOutputDir)
+        val mergedPaths = LibraryScanLogic.mergeDiscoveredAudioPaths(
+            baseOutputDir = outputDir,
+            walkedPaths = walkedPaths,
+            mediaStorePaths = mediaStorePaths
+        )
+
+        val files = mergedPaths
+            .map(::File)
+            .filter { it.exists() && it.isFile }
+
+        if (files.isEmpty()) {
+            mutationMutex.withLock {
+                _tracks.value = emptyList()
+                _trackCount.value = 0
+            }
+            persistIndex()
+            return
+        }
+
+        val initialTracks = mutableListOf<TrackMetadata>()
+        val filesToEnrich = mutableListOf<File>()
+
+        for (f in files) {
+            val cached = cache[f.absolutePath]
+            if (!force && cached != null && cached.lastModified == f.lastModified() && cached.fileSize == f.length()) {
+                initialTracks.add(cached.metadata)
+            } else {
+                initialTracks.add(fastMetadataFromFile(f))
+                filesToEnrich.add(f)
+            }
+        }
+
+        val fastSorted = sortFiles(initialTracks)
+        val changedFast = _tracks.value != fastSorted
+        if (changedFast) {
+            mutationMutex.withLock {
+                _tracks.value = fastSorted
+                _trackCount.value = fastSorted.size
+            }
+        }
+
+        if (filesToEnrich.isEmpty()) {
+            if (changedFast) persistIndex()
+            return
+        }
+
+        val enrichedMap = mutableMapOf<String, TrackMetadata>()
+        for (f in filesToEnrich) {
+            if (!f.exists()) continue
+            val enriched = enrichFile(f)
+            cache[f.absolutePath] = CachedTrack(f.lastModified(), f.length(), enriched)
+            enrichedMap[f.absolutePath] = enriched
+        }
+
+        mutationMutex.withLock {
+            val finalList = _tracks.value.mapNotNull { track ->
+                val path = track.sourceUrl
+                if (path != null && !File(path).exists()) {
+                    null
+                } else {
+                    enrichedMap[path] ?: track
+                }
+            }
+            val finalSorted = sortFiles(finalList)
+            _tracks.value = finalSorted
+            _trackCount.value = finalSorted.size
+        }
+        persistIndex()
+    }
+
+    private fun queryMediaStoreAudioInDirectory(normalizedBaseDir: String): List<String> {
+        if (!::appContext.isInitialized || normalizedBaseDir.isBlank()) return emptyList()
+        val results = mutableListOf<String>()
+        val projection = arrayOf(MediaStore.Audio.Media.DATA)
+        val sdcardAlias = if (normalizedBaseDir.startsWith("/storage/emulated/0")) {
+            "/sdcard" + normalizedBaseDir.removePrefix("/storage/emulated/0")
+        } else {
+            normalizedBaseDir
+        }
+        val selection = "(${MediaStore.Audio.Media.DATA} LIKE ? OR ${MediaStore.Audio.Media.DATA} LIKE ?)"
+        val selectionArgs = arrayOf("$normalizedBaseDir/%", "$sdcardAlias/%")
+        runCatching {
+            appContext.contentResolver.query(
+                MediaStore.Audio.Media.EXTERNAL_CONTENT_URI,
+                projection,
+                selection,
+                selectionArgs,
+                null
+            )?.use { cursor ->
+                val dataCol = cursor.getColumnIndex(MediaStore.Audio.Media.DATA)
+                if (dataCol < 0) return@use
+                while (cursor.moveToNext()) {
+                    cursor.getString(dataCol)
+                        ?.takeIf { it.isNotBlank() }
+                        ?.let(results::add)
+                }
+            }
+        }
+        return results
     }
 
     private suspend fun loadPersistedIndex() = withContext(Dispatchers.IO) {

@@ -16,7 +16,6 @@ import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.aspectRatio
-import androidx.compose.foundation.layout.defaultMinSize
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -36,7 +35,6 @@ import androidx.compose.material.icons.automirrored.rounded.KeyboardArrowRight
 import androidx.compose.material.icons.automirrored.rounded.QueueMusic
 import androidx.compose.material.icons.rounded.Casino
 import androidx.compose.material.icons.rounded.MusicNote
-import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -58,6 +56,7 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
@@ -73,15 +72,12 @@ import com.opentunes.app.core.library.UserPlaylistStore
 import com.opentunes.app.core.models.TrackMetadata
 import com.opentunes.app.service.MusicPlayerManager
 import com.opentunes.app.ui.components.LivingEqualizer
-import com.opentunes.app.ui.theme.DarkPanelSurface
 import com.opentunes.app.ui.theme.Glassmorphism
 import com.opentunes.app.ui.theme.LocalOpenTunesAccent
 import com.opentunes.app.ui.theme.LocalReducedMotion
-import com.opentunes.app.ui.theme.OnAccent
 import com.opentunes.app.ui.theme.OpenTunesMotion
 import com.opentunes.app.ui.theme.TextPrimary
 import com.opentunes.app.ui.theme.TextSecondary
-import com.opentunes.app.ui.theme.bouncyPress
 import kotlinx.coroutines.launch
 
 private data class SpeedDialPlaylistModel(
@@ -101,7 +97,6 @@ private sealed interface SpeedDialTileItem {
 fun SpeedDialSection(
     onTrackPlay: (TrackMetadata, List<TrackMetadata>) -> Unit,
     onTrackLongPress: (TrackMetadata) -> Unit,
-    onEmptyActionClick: () -> Unit,
     onOpenPlaylist: (String) -> Unit = {},
     modifier: Modifier = Modifier
 ) {
@@ -194,64 +189,16 @@ fun SpeedDialSection(
             .padding(top = 4.dp, bottom = 14.dp)
     ) {
         if (pages.isEmpty()) {
-            DarkPanelSurface(
-                modifier = Modifier.fillMaxWidth(),
-                shape = RoundedCornerShape(22.dp),
-                tint = accent
-            ) {
-                Column(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .padding(20.dp),
-                    verticalArrangement = Arrangement.spacedBy(10.dp)
-                ) {
-                    Text(
-                        text = "Your Speed Dial is empty",
-                        color = TextPrimary,
-                        fontSize = 16.sp,
-                        fontWeight = FontWeight.SemiBold
-                    )
-                    Text(
-                        text = "Download tracks or paste a Spotify or YouTube link above to populate instant one-tap tiles.",
-                        color = TextSecondary,
-                        fontSize = 13.sp,
-                        lineHeight = 19.sp
-                    )
-                    val ctaInteraction = remember { MutableInteractionSource() }
-                    Box(
-                        modifier = Modifier
-                            .padding(top = 4.dp)
-                            .defaultMinSize(minHeight = 48.dp)
-                            .clip(CircleShape)
-                            .background(accent)
-                            .bouncyPress(ctaInteraction)
-                            .clickable(
-                                interactionSource = ctaInteraction,
-                                indication = null,
-                                role = Role.Button,
-                                onClick = onEmptyActionClick
-                            )
-                            .padding(horizontal = 18.dp, vertical = 12.dp),
-                        contentAlignment = Alignment.Center
-                    ) {
-                        Row(verticalAlignment = Alignment.CenterVertically) {
-                            Icon(
-                                imageVector = Icons.Rounded.Search,
-                                contentDescription = null,
-                                tint = OnAccent,
-                                modifier = Modifier.size(17.dp)
-                            )
-                            Spacer(modifier = Modifier.width(8.dp))
-                            Text(
-                                text = "Find music",
-                                color = OnAccent,
-                                fontSize = 13.sp,
-                                fontWeight = FontWeight.Bold
-                            )
-                        }
-                    }
-                }
-            }
+            Text(
+                text = "No recently played music yet",
+                color = TextSecondary.copy(alpha = 0.56f),
+                fontSize = 14.sp,
+                fontWeight = FontWeight.Medium,
+                textAlign = TextAlign.Center,
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(vertical = 28.dp, horizontal = 16.dp)
+            )
             return
         }
 

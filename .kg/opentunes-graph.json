@@ -1,0 +1,55 @@
+{
+  "project": "OpenTunes",
+  "version": "1.0.2-android / 1.0.0-desktop",
+  "repositories": {
+    "android_and_cli": "https://github.com/radiantfalcon/OpenTunes",
+    "desktop": "https://github.com/radiantfalcon/OpenTunes-desktop"
+  },
+  "entities": [
+    {
+      "id": "AndroidAppIdentity",
+      "type": "ImmutableIdentity",
+      "applicationId": "com.opentunes.app",
+      "namespace": "com.opentunes.app",
+      "versionName": "1.0.2",
+      "versionCode": 3,
+      "certSha256": "d3eb79f55d00fce7ce1c561617fc6d7765b72678d4c81320fc5ab3515b490787"
+    },
+    {
+      "id": "DesktopAppIdentity",
+      "type": "ImmutableIdentity",
+      "identifier": "com.opentunes.desktop",
+      "productName": "OpenTunes",
+      "windowsUpgradeGuid": "8F4B9A2E-7C31-4D8E-9A5B-2C6F1E8D4B01",
+      "uninstallRegistryKey": "HKCU\\Software\\Microsoft\\Windows\\CurrentVersion\\Uninstall\\com.opentunes.desktop"
+    },
+    {
+      "id": "AndroidSigningGate",
+      "type": "CIPolicy",
+      "file": "android/app/build.gradle",
+      "envVars": [
+        "ANDROID_KEYSTORE_PATH",
+        "ANDROID_KEYSTORE_PASSWORD",
+        "ANDROID_KEY_ALIAS",
+        "ANDROID_KEY_PASSWORD"
+      ],
+      "failsWithoutSigning": true,
+      "signatureGateWorkflow": ".github/workflows/android-release.yml"
+    },
+    {
+      "id": "AndroidStorageStores",
+      "type": "Persistence",
+      "nonDestructive": true,
+      "stores": [
+        "opentunes_preferences",
+        "opentunes_user_playlists_v1",
+        "opentunes_playlist_orders",
+        "opentunes_recent_played"
+      ]
+    }
+  ],
+  "relations": [
+    { "from": "AndroidSigningGate", "type": "VERIFIES", "to": "AndroidAppIdentity" },
+    { "from": "AndroidStorageStores", "type": "PRESERVES_DATA_FOR", "to": "AndroidAppIdentity" }
+  ]
+}

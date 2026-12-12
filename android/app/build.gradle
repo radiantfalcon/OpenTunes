@@ -10,11 +10,19 @@ if (keystorePropertiesFile.exists()) {
 }
 
 def isNonBlank = { String v -> v != null && !v.trim().isEmpty() }
-def releaseStorePath = System.getenv("OPENTUNES_KEYSTORE_PATH") ?: keystoreProperties.getProperty("storeFile")
-def releaseStorePassword = System.getenv("OPENTUNES_KEYSTORE_PASSWORD") ?: keystoreProperties.getProperty("storePassword")
-def releaseKeyAlias = System.getenv("OPENTUNES_KEY_ALIAS") ?: keystoreProperties.getProperty("keyAlias")
-def releaseKeyPassword = System.getenv("OPENTUNES_KEY_PASSWORD") ?: keystoreProperties.getProperty("keyPassword")
-def releaseStoreFile = isNonBlank(releaseStorePath) ? rootProject.file(releaseStorePath.trim()) : null
+def releaseStorePath = System.getenv("ANDROID_KEYSTORE_PATH")
+    ?: System.getenv("OPENTUNES_KEYSTORE_PATH")
+    ?: keystoreProperties.getProperty("storeFile")
+def releaseStorePassword = System.getenv("ANDROID_KEYSTORE_PASSWORD")
+    ?: System.getenv("OPENTUNES_KEYSTORE_PASSWORD")
+    ?: keystoreProperties.getProperty("storePassword")
+def releaseKeyAlias = System.getenv("ANDROID_KEY_ALIAS")
+    ?: System.getenv("OPENTUNES_KEY_ALIAS")
+    ?: keystoreProperties.getProperty("keyAlias")
+def releaseKeyPassword = System.getenv("ANDROID_KEY_PASSWORD")
+    ?: System.getenv("OPENTUNES_KEY_PASSWORD")
+    ?: keystoreProperties.getProperty("keyPassword")
+def releaseStoreFile = isNonBlank(releaseStorePath) ? file(releaseStorePath.trim()) : null
 def hasReleaseSigning = releaseStoreFile != null &&
     releaseStoreFile.exists() &&
     isNonBlank(releaseStorePassword) &&
@@ -58,7 +66,9 @@ android {
             debuggable false
             minifyEnabled false
             shrinkResources false
-            signingConfig hasReleaseSigning ? signingConfigs.release : signingConfigs.debug
+            if (hasReleaseSigning) {
+                signingConfig signingConfigs.release
+            }
         }
         debug {
             applicationIdSuffix ".debug"
@@ -154,4 +164,47 @@ dependencies {
 
     // Image Loading
     implementation 'io.coil-kt:coil-compose:2.6.0'
+}
+
+tasks.register("verifyAndroidIdentityLock") {
+    group = "verification"
+    description = "Verifies immutable com.opentunes.app identity lock and non-debug release signing."
+    doLast {
+        def appId = android.defaultConfig.applicationId
+        if (appId != "com.opentunes.app") {
+            throw new GradleException("IDENTITY LOCK VIOLATION: applicationId must remain com.opentunes.app (found: " + appId + ")")
+        }
+        if (android.namespace != "com.opentunes.app") {
+            throw new GradleException("IDENTITY LOCK VIOLATION: namespace must remain com.opentunes.app (found: " + android.namespace + ")")
+        }
+        if (android.defaultConfig.versionCode == null || android.defaultConfig.versionCode < 3) {
+            throw new GradleException("IDENTITY LOCK VIOLATION: versionCode must remain >= 3 (found: " + android.defaultConfig.versionCode + ")")
+        }
+        def manifestText = file("src/main/AndroidManifest.xml").getText("UTF-8")
+        if (manifestText.contains("com.opentunes.v2")) {
+            throw new GradleException("IDENTITY LOCK VIOLATION: stale com.opentunes.v2 found in AndroidManifest.xml")
+        }
+        def relSigning = android.buildTypes.getByName("release").signingConfig
+        if (relSigning != null && relSigning.name == "debug") {
+            throw new GradleException("SIGNING LOCK VIOLATION: release buildType must NEVER fall back to debug signingConfig")
+        }
+    }
+}
+
+tasks.named("check").configure {
+    dependsOn("verifyAndroidIdentityLock")
+}
+
+gradle.taskGraph.whenReady { taskGraph ->
+    def runningReleaseBuild = taskGraph.allTasks.any { t ->
+        def n = t.name.toLowerCase(Locale.ROOT)
+        t.project == project && n.contains("release") && !n.contains("unittest") && !n.contains("lint")
+    }
+    if (runningReleaseBuild && !hasReleaseSigning) {
+        throw new GradleException(
+            "Release signing is not configured! Set ANDROID_KEYSTORE_PATH, ANDROID_KEYSTORE_PASSWORD, " +
+                "ANDROID_KEY_ALIAS, and ANDROID_KEY_PASSWORD (or provide gitignored android/keystore.properties). " +
+                "Silent fallback to debug.keystore is disabled."
+        )
+    }
 }

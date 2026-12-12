@@ -1,4 +1,4 @@
-# Python
+# Python & Legacy CLI
 .venv/
 __pycache__/
 *.pyc
@@ -6,21 +6,44 @@ Music/
 dist/
 build/
 *.egg-info/
+node_modules/
 
 # Android build outputs and IDE files (source code is kept)
 .gradle/
+**/.gradle/
 **/build/
 **/local.properties
 .idea/
 *.iml
 .DS_Store
+Thumbs.db
+.vscode/*.local*
 
-# Signing keys & credentials (never commit)
+# Desktop local outputs (kept in standalone OpenTunes-desktop repo)
+desktop/target/
+desktop/dist/
+desktop/installer/output/
+*.exe
+*.msi
+*.apk
+*.aab
+
+# Signing keys, secrets & credentials (never commit)
 *.jks
 *.keystore
-*.p12
 keystore.properties
+signing.properties
+*.pem
+*.pfx
+*.p12
+*.key
+*.secret
+secrets/
+.env
+.env.*
+google-services.json
 
-# Knowledge graph
+# Local worktrees & knowledge graph build outputs
+.worktrees/
 graphify-out/
 graphify/

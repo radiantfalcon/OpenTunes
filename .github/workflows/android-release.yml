@@ -55,10 +55,7 @@ jobs:
           KS_B64: ${{ secrets.ANDROID_KEYSTORE_BASE64 }}
         run: |
           KEYSTORE_TMP="${RUNNER_TEMP}/opentunes-release.jks"
-          python3 -c 'import base64, os; open(os.environ["KEYSTORE_TMP"], "wb").write(base64.b64decode(os.environ["KS_B64"].strip()))' \
-            KEYSTORE_TMP="$KEYSTORE_TMP" || {
-              printf '%s' "$KS_B64" | tr -d '[:space:]' | base64 -d > "$KEYSTORE_TMP"
-            }
+          KEYSTORE_TMP="$KEYSTORE_TMP" python3 -c 'import base64, os; open(os.environ["KEYSTORE_TMP"], "wb").write(base64.b64decode(os.environ["KS_B64"].strip()))'
           chmod 600 "$KEYSTORE_TMP"
           echo "ANDROID_KEYSTORE_PATH=$KEYSTORE_TMP" >> "$GITHUB_ENV"
 
@@ -72,6 +69,7 @@ jobs:
           ./gradlew verifyAndroidIdentityLock testDebugUnitTest assembleRelease --no-daemon
 
       - name: Verify APK signing certificate SHA-256 fingerprint gate
+        id: pkg
         run: |
           APK_IN="android/app/build/outputs/apk/release/app-release.apk"
           if [ ! -f "$APK_IN" ]; then
@@ -93,6 +91,13 @@ jobs:
           echo "Verified release APK matches locked production certificate fingerprint."
 
           VERSION="$(sed -n 's/^[[:space:]]*versionName[[:space:]]*"\([^"]*\)".*/\1/p' android/app/build.gradle | head -n 1)"
+          if [[ "${GITHUB_REF}" == refs/tags/* ]]; then
+            TAG="${GITHUB_REF_NAME}"
+          else
+            TAG="android-v${VERSION}"
+          fi
+          echo "tag=${TAG}" >> "$GITHUB_OUTPUT"
+
           mkdir -p release-artifacts
           cp "$APK_IN" "release-artifacts/OpenTunes-v${VERSION}.apk"
           sha256sum "release-artifacts/OpenTunes-v${VERSION}.apk" > "release-artifacts/OpenTunes-v${VERSION}.apk.sha256"
@@ -105,6 +110,7 @@ jobs:
         if: startsWith(github.ref, 'refs/tags/android-v') || startsWith(github.ref, 'refs/tags/v') || github.event_name == 'workflow_dispatch'
         uses: softprops/action-gh-release@v2
         with:
+          tag_name: ${{ steps.pkg.outputs.tag }}
           files: |
             release-artifacts/OpenTunes-v*.apk
             release-artifacts/OpenTunes-v*.apk.sha256

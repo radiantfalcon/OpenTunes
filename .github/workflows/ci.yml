@@ -1,4 +1,4 @@
-name: OpenTunes Android CI
+name: CI
 
 on:
   push:
@@ -11,14 +11,14 @@ concurrency:
   cancel-in-progress: true
 
 jobs:
-  android-verify:
-    name: Verify Identity Lock, Unit Tests & Debug Build
+  android:
+    name: Android
     runs-on: ubuntu-latest
     steps:
-      - name: Checkout repository
+      - name: Checkout
         uses: actions/checkout@v4
 
-      - name: Setup JDK 17
+      - name: Setup Java
         uses: actions/setup-java@v4
         with:
           distribution: temurin
@@ -27,10 +27,10 @@ jobs:
       - name: Setup Gradle
         uses: gradle/actions/setup-gradle@v4
 
-      - name: Verify Android Identity Lock & Unit Tests
+      - name: Run tests
         working-directory: android
         run: ./gradlew verifyAndroidIdentityLock testDebugUnitTest --no-daemon
 
-      - name: Compile Debug APK & Run Lint
+      - name: Build debug APK & lint
         working-directory: android
         run: ./gradlew compileDebugKotlin lintDebug --no-daemon

@@ -1,186 +1,137 @@
-<img width="828" height="294" alt="opentunes" src="https://github.com/user-attachments/assets/f26c9103-fe9e-43dd-b523-faf1c98c723f" />
+<p align="center">
+  <img src="docs/banner.webp" alt="OpenTunes" width="100%">
+</p>
 
-Open-Source Music downloader (yt-dlp reskin) for Spotify, YouTube, and YouTube Music. Downloads songs, albums, and playlists with embedded cover art and lyrics. Available for Linux, Windows, MacOS and Android (Termux and App)
+<h3 align="center">Stream, download, and keep your music offline.</h3>
 
----
+<p align="center">
+  OpenTunes is a free, open-source music player and downloader for Android and the terminal. No ads, no account, and no subscription.
+</p>
 
-### Installation
+<p align="center">
+  <a href="https://github.com/radiantfalcon/OpenTunes/releases/latest"><img src="https://img.shields.io/github/v/release/radiantfalcon/OpenTunes?label=latest%20release&color=8ab4f8" alt="Latest release"></a>
+  <a href="https://github.com/radiantfalcon/OpenTunes/releases"><img src="https://img.shields.io/github/downloads/radiantfalcon/OpenTunes/total?label=downloads&color=8ab4f8" alt="Downloads"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/badge/license-GPL--3.0-blue" alt="License: GPL-3.0"></a>
+  <img src="https://img.shields.io/badge/Kotlin-Jetpack%20Compose-7F52FF?logo=kotlin&logoColor=white" alt="Kotlin and Jetpack Compose">
+  <img src="https://img.shields.io/badge/Android-8.0%2B-3DDC84?logo=android&logoColor=white" alt="Android 8.0+">
+  <a href="https://github.com/radiantfalcon/OpenTunes/actions/workflows/ci.yml"><img src="https://img.shields.io/github/actions/workflow/status/radiantfalcon/OpenTunes/ci.yml?label=CI" alt="CI status"></a>
+</p>
 
-#### 1-Line Installer (Recommended)
+<!-- Trendshift badges (uncomment and replace YOUR_TRENDSHIFT_ID once indexed on trendshift.io):
+<p align="center">
+  <a href="https://trendshift.io/repositories/YOUR_TRENDSHIFT_ID?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-YOUR_TRENDSHIFT_ID" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/YOUR_TRENDSHIFT_ID/daily?language=Kotlin" alt="radiantfalcon/OpenTunes | Trendshift" width="250" height="55"/></a>
+  <a href="https://trendshift.io/repositories/YOUR_TRENDSHIFT_ID?utm_source=trendshift-badge&amp;utm_medium=badge&amp;utm_campaign=badge-trendshift-YOUR_TRENDSHIFT_ID" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/trendshift/repositories/YOUR_TRENDSHIFT_ID/weekly?language=Kotlin" alt="radiantfalcon/OpenTunes | Trendshift" width="250" height="55"/></a>
+  <a href="https://trendshift.io/repositories/YOUR_TRENDSHIFT_ID?utm_source=repository-badge&amp;utm_medium=badge&amp;utm_campaign=badge-repository-YOUR_TRENDSHIFT_ID" target="_blank" rel="noopener noreferrer"><img src="https://trendshift.io/api/badge/repositories/YOUR_TRENDSHIFT_ID" alt="radiantfalcon/OpenTunes | Trendshift" width="250" height="55"/></a>
+</p>
+-->
+
+<p align="center">
+  <a href="https://github.com/radiantfalcon/OpenTunes/releases/latest"><b>Download</b></a>
+  &nbsp;·&nbsp;
+  <a href="#features">Features</a>
+  &nbsp;·&nbsp;
+  <a href="docs/cli.md">CLI &amp; Termux</a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/radiantfalcon/OpenTunes-desktop">Windows Desktop</a>
+  &nbsp;·&nbsp;
+  <a href="https://github.com/radiantfalcon/OpenTunes/issues">Issues</a>
+</p>
+
+<h2 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/devices-dark.svg"><img src="docs/icons/devices-light.svg" width="38" height="38" align="absmiddle" alt=""></picture> Available on</h2>
+
+<table align="center">
+  <tr>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/platform-android-dark.svg"><img src="docs/icons/platform-android-light.svg" width="48" height="48" alt=""></picture><br><b>Android</b></td>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/platform-termux-dark.svg"><img src="docs/icons/platform-termux-light.svg" width="48" height="48" alt=""></picture><br><b>Termux</b></td>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/platform-linux-dark.svg"><img src="docs/icons/platform-linux-light.svg" width="48" height="48" alt=""></picture><br><b>Linux CLI</b></td>
+    <td align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/platform-macos-dark.svg"><img src="docs/icons/platform-macos-light.svg" width="48" height="48" alt=""></picture><br><b>macOS CLI</b></td>
+    <td align="center"><a href="https://github.com/radiantfalcon/OpenTunes-desktop"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/platform-windows-dark.svg"><img src="docs/icons/platform-windows-light.svg" width="48" height="48" alt=""></picture></a><br><a href="https://github.com/radiantfalcon/OpenTunes-desktop"><b>Windows App</b></a></td>
+  </tr>
+</table>
+
+<h2 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/screenshots-dark.svg"><img src="docs/icons/screenshots-light.svg" width="38" height="38" align="absmiddle" alt=""></picture> Screenshots</h2>
+
+<p align="center">
+  <img src="docs/cards/01-search.webp" alt="Search and stream" width="32%">
+  <img src="docs/cards/02-player.webp" alt="Color from every cover" width="32%">
+  <img src="docs/cards/03-lyrics.webp" alt="Synced word by word" width="32%">
+<br>
+  <img src="docs/cards/04-library.webp" alt="Offline library" width="32%">
+  <img src="docs/cards/05-playlist.webp" alt="Full playlists saved" width="32%">
+  <img src="docs/cards/06-formats.webp" alt="Your format, your bitrate" width="32%">
+</p>
+
+## <picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/star-dark.svg"><img src="docs/icons/star-light.svg" width="38" height="38" align="absmiddle" alt=""></picture> Features
+
+| Feature | What it does |
+|---|---|
+| **Search & link import** | Search tracks live or paste a Spotify or YouTube track, album, or playlist link to preview and stream immediately |
+| **Concurrent background downloads** | Queue full playlists with 1 to 5 parallel workers, pause or resume anytime, and keep downloading with the screen off |
+| **Five audio formats** | Convert and save tracks as `MP3` (128k to 320k), `FLAC`, `OPUS`, `WAV`, or `M4A` with embedded cover art and metadata tags |
+| **Word-by-word synced lyrics** | Pulls time-synced lyrics from LRCLIB, interpolates word timing on Enhanced LRC files, and saves `.lrc` sidecar files for offline playback |
+| **Dynamic album-art player** | Full-screen player samples cover colors for its ambient backdrop, with swipe-to-skip artwork, double-tap +/-10s seek, and `Up Next` queue controls |
+| **Offline library & playlists** | Scans your device music folder via MediaStore, groups folder playlists, lets you create and drag-reorder custom playlists, and tracks `Most repeated` plays |
+| **Material You & Liquid Glass** | Pure AMOLED black canvas with dynamic wallpaper accents, translucent floating mini-player and nav capsules, and 120Hz display refresh tuning |
+| **Cross-platform CLI & Termux UI** | Includes a Python CLI and Textual full-screen terminal interface for Linux, macOS, Windows, and Android Termux |
+
+<p align="center">
+  <img src="docs/wave-loop.webp" alt="" width="100%">
+</p>
+
+## <picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/download-dark.svg"><img src="docs/icons/download-light.svg" width="38" height="38" align="absmiddle" alt=""></picture> Download & install
+
+| Platform | Get it |
+|---|---|
+| **Android App** | Download `OpenTunes-v*.apk` from the [latest release](https://github.com/radiantfalcon/OpenTunes/releases/latest) (Android 8.0+). Verified `.sha256` checksums are attached to every release. |
+| **Android (Termux), Linux & macOS CLI** | Run the 1-line installer below, or follow the manual steps in [docs/cli.md](docs/cli.md). |
+| **Windows Desktop App** | Native Rust desktop app with an installer at [radiantfalcon/OpenTunes-desktop](https://github.com/radiantfalcon/OpenTunes-desktop). |
+
+### Terminal quick install (Linux, macOS, Termux)
+
 ```bash
 curl -fsSL https://raw.githubusercontent.com/radiantfalcon/OpenTunes/main/install.sh | bash
 ```
-*(If curl is not installed: `sudo apt install curl` on Debian/Ubuntu or `pkg install curl` on Termux)*
 
-Once installed, run OpenTunes from any terminal:
+Once installed, run `opentunes` to open the terminal dashboard, or pass a link or query directly:
+
 ```bash
-opentunes
+opentunes "https://open.spotify.com/album/4m2880jivSbbyEGAKfITCa" -f flac
+opentunes --search "Blinding Lights The Weeknd" --lrc
 ```
 
----
+All CLI flags, `config.json` options, Termux storage setup, and Windows batch instructions are covered in [docs/cli.md](docs/cli.md).
 
-### Manual Setup
+## <picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/code-dark.svg"><img src="docs/icons/code-light.svg" width="38" height="38" align="absmiddle" alt=""></picture> Build it yourself
 
-#### Linux / macOS
 ```bash
-git clone https://github.com/radiantfalcon/OpenTunes.git
-cd OpenTunes
-./setup.sh
-./run.sh
+cd android
+./gradlew verifyAndroidIdentityLock testDebugUnitTest assembleDebug
 ```
 
-#### Android (Termux)
-```bash
-pkg update && pkg install -y python ffmpeg git
-git clone https://github.com/radiantfalcon/OpenTunes.git
-cd OpenTunes
-./setup.sh
-termux-setup-storage
-./run.sh --mobile
-```
+Requires JDK 17+ and Android SDK platform 34. Release APKs preserve the locked `com.opentunes.app` identifier and certificate fingerprint documented in [IDENTITY_LOCK.md](IDENTITY_LOCK.md).
 
-#### Windows
-```cmd
-git clone https://github.com/radiantfalcon/OpenTunes.git
-cd OpenTunes
-setup.bat
-opentunes.bat
-```
+<p align="center">
+  <img src="docs/wave-loop.webp" alt="" width="100%">
+</p>
 
----
+## <picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/handshake-dark.svg"><img src="docs/icons/handshake-light.svg" width="38" height="38" align="absmiddle" alt=""></picture> Contributing
 
-### How to Use
+- **Report a bug**: Open an [issue](https://github.com/radiantfalcon/OpenTunes/issues) with your Android version or OS, app version, and steps to reproduce.
+- **Write code**: Fork the repo, create a branch, run `cd android && ./gradlew verifyAndroidIdentityLock testDebugUnitTest` (and `python3 -m unittest` or CLI checks if modifying `opentunes/`), and open a pull request.
 
-#### 1. Interactive Mode
-Run without arguments to open the interactive dashboard:
-```bash
-./run.sh
-```
-Key shortcuts inside the app:
-- `1` : Download tab
-- `2` : Live Search & Discover tab (searches live as you type)
-- `3` : Settings tab (formats, bitrates, lyrics, output path)
-- `Ctrl + C` : Quit
+## <picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/gavel-dark.svg"><img src="docs/icons/gavel-light.svg" width="38" height="38" align="absmiddle" alt=""></picture> Disclaimer & Legal Notice
 
-#### 2. Command Line Examples
+OpenTunes is an independent open-source project. It is not affiliated with or endorsed by Spotify AB, Google LLC, or YouTube.
 
-Download a Spotify playlist:
-```bash
-./run.sh "https://open.spotify.com/playlist/37i9dQZF1DXcBWIGoYBM5M"
-```
+- **No hosted catalog**: OpenTunes does not host or distribute copyrighted music. Audio streams and metadata are fetched directly from public third-party sources or read from local files on your device.
+- **Your usage, your responsibility**: Using third-party links and downloading audio through OpenTunes must comply with the relevant service terms and the copyright laws in your region.
+- **Third-party availability**: Features that rely on external extractors or lyric services can break when upstream services change.
+- **Copyleft terms**: OpenTunes is GPLv3 software. Anyone may study, modify, and share it, provided distributed copies keep the same license and include source code.
 
-Download a Spotify album in lossless FLAC:
-```bash
-./run.sh "https://open.spotify.com/album/4m2880jivSbbyEGAKfITCa" -f flac
-```
+## <picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/license-dark.svg"><img src="docs/icons/license-light.svg" width="38" height="38" align="absmiddle" alt=""></picture> License
 
-Download a YouTube / YouTube Music playlist in Opus:
-```bash
-./run.sh "https://music.youtube.com/playlist?list=PL..." -f opus -q 160k
-```
+OpenTunes is licensed under the **GNU General Public License v3.0 (GPL-3.0)**. See [LICENSE](LICENSE) for full terms.
 
-Search and download a song directly by name:
-```bash
-./run.sh --search "Queen Bohemian Rhapsody"
-```
-
-Download to a custom folder:
-```bash
-./run.sh "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT" -o ~/Music/Rock
-```
-
-Batch download from a text file:
-```bash
-./run.sh --batch urls.txt
-```
-*(urls.txt can have one Spotify link, YouTube link, or song query per line)*
-
-Save synced lyrics as a separate `.lrc` file:
-```bash
-./run.sh "https://open.spotify.com/track/4cOdK2wGLETKBW3PvgPWqT" --lrc
-```
-
-Run in simple mobile mode (recommended on narrow terminals / Termux):
-```bash
-./run.sh --mobile
-```
-
-Check system environment and FFmpeg installation:
-```bash
-./run.sh --check
-```
-
----
-
-### CLI Reference
-
-| Flag | Short | Description | Default |
-|---|---|---|---|
-| `url_or_query` | | Spotify/YouTube URL or song name | Launches interactive app |
-| `--format` | `-f` | Audio format: `mp3`, `flac`, `opus`, `wav`, `m4a` | `mp3` |
-| `--quality` | `-q` | Audio bitrate: `320k`, `256k`, `192k`, `128k`, `best` | `320k` |
-| `--output` | `-o` | Destination folder for downloads | `~/Music` |
-| `--lrc` | | Export synced `.lrc` lyrics file next to audio | `false` |
-| `--no-lyrics` | | Skip fetching and embedding lyrics | `false` |
-| `--batch` | | Path to text file with links/queries | `none` |
-| `--search` | | Search query to download best match | `none` |
-| `--mobile` | | Simple prompt menu for mobile Termux | Auto-detected |
-| `--overwrite` | | Force overwrite existing files | `false` |
-| `--interactive`| `-i` | Force full-screen TUI | `false` |
-| `--check` | | Check system dependencies and FFmpeg | |
-| `--version` | `-v` | Print version | |
-
----
-
-### Audio Formats & Bitrates
-
-- **MP3**: Constant bitrate (`320k`, `256k`, `192k`, `128k`) with universal ID3v2.3 tags and embedded artwork.
-- **FLAC**: Lossless compression with Vorbis metadata and embedded artwork.
-- **OPUS**: High-efficiency VBR audio (`160k`, `128k`, `96k`) with Vorbis comments.
-- **WAV**: Uncompressed 16-bit PCM audio.
-- **M4A / AAC**: AAC encoding (`256k`, `320k`) with MP4 metadata.
-
----
-
-### Configuration
-
-Settings persist across runs and are saved at:
-- **Linux / Android**: `~/.config/opentunes/config.json`
-- **Windows**: `%USERPROFILE%\.config\opentunes\config.json`
-
-Example `config.json`:
-```json
-{
-  "format": "mp3",
-  "bitrate": "320k",
-  "output_dir": "~/Music",
-  "fetch_lyrics": true,
-  "save_lrc": false,
-  "embed_cover": true,
-  "overwrite": false,
-  "max_retries": 3,
-  "rate_limit_delay": 1.2
-}
-```
-
-You can also change these settings interactively through the Settings tab (`[3]`) in the desktop app or the Settings menu in mobile mode.
-
----
-
-### Requirements
-
-- **Python**: 3.8 or newer
-- **FFmpeg**: Required for audio conversion and metadata embedding
-
-Installing FFmpeg:
-- **Ubuntu / Debian**: `sudo apt install ffmpeg`
-- **Arch Linux**: `sudo pacman -S ffmpeg`
-- **macOS**: `brew install ffmpeg`
-- **Android (Termux)**: `pkg install ffmpeg`
-- **Windows**: `winget install Gyan.FFmpeg`
-
----
-
-### License
-
-MIT
+<p align="center">
+  <img src="docs/wave-loop.webp" alt="" width="100%">
+</p>

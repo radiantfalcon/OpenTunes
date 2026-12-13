@@ -28,7 +28,9 @@
 <p align="center">
   <a href="https://github.com/radiantfalcon/OpenTunes/releases/latest"><b>Download</b></a>
   &nbsp;·&nbsp;
-  <a href="#features">Features</a>
+  <a href="#-screenshots">Screenshots</a>
+  &nbsp;·&nbsp;
+  <a href="#-features">Features</a>
   &nbsp;·&nbsp;
   <a href="docs/cli.md">CLI &amp; Termux</a>
   &nbsp;·&nbsp;

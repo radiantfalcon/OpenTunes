@@ -34,3 +34,36 @@ jobs:
       - name: Build debug APK & lint
         working-directory: android
         run: ./gradlew compileDebugKotlin lintDebug --no-daemon
+
+  terminal:
+    name: Rust terminal
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: cli
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@stable
+        with:
+          components: rustfmt, clippy
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y libasound2-dev libmp3lame-dev libopus-dev libssl-dev pkg-config
+      - run: cargo fmt --check
+      - run: cargo clippy --locked --all-targets -- -D warnings
+      - name: Build and enforce the unpacked size limit
+        run: ./package-linux.sh
+      - name: Test with packaged codecs and silent audio output
+        run: |
+          tar xzf dist/opentunes-linux-$(uname -m).tar.gz -C dist
+          echo 'pcm.!default { type null }' > "$RUNNER_TEMP/alsa.conf"
+          export ALSA_CONFIG_PATH="$RUNNER_TEMP/alsa.conf"
+          export PATH="$PWD/dist/opentunes/bin:$PATH"
+          cargo test --locked -- --include-ignored
+      - name: Keep the tested Linux runtime
+        uses: actions/upload-artifact@v4
+        with:
+          name: opentunes-linux-x86_64
+          path: cli/dist/opentunes-linux-x86_64.tar.gz
+          if-no-files-found: error

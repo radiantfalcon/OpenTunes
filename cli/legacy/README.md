@@ -1,11 +1,13 @@
-# OpenTunes CLI & Termux Guide
+# Legacy Python CLI and Termux guide
+
+The [Rust terminal player](../README.md) is the default CLI. The instructions below apply only to the Python version.
 
 OpenTunes includes a cross-platform Python CLI and full-screen terminal UI (Textual) in `opentunes/` for Linux, macOS, Windows, and Android Termux.
 
 ## 1-Line Installer (Linux, macOS, Termux)
 
 ```bash
-curl -fsSL https://raw.githubusercontent.com/radiantfalcon/OpenTunes/main/install.sh | bash
+curl -fsSL https://raw.githubusercontent.com/radiantfalcon/OpenTunes/main/cli/legacy/install.sh | bash
 ```
 
 If `curl` is missing, install it first (`sudo apt install curl` on Debian/Ubuntu or `pkg install curl` on Termux). Once installed, start OpenTunes from any terminal:
@@ -20,7 +22,7 @@ opentunes
 
 ```bash
 git clone https://github.com/radiantfalcon/OpenTunes.git
-cd OpenTunes
+cd OpenTunes/cli/legacy
 ./setup.sh
 ./run.sh
 ```
@@ -30,7 +32,7 @@ cd OpenTunes
 ```bash
 pkg update && pkg install -y python ffmpeg git
 git clone https://github.com/radiantfalcon/OpenTunes.git
-cd OpenTunes
+cd OpenTunes/cli/legacy
 ./setup.sh
 termux-setup-storage
 ./run.sh --mobile
@@ -40,7 +42,7 @@ termux-setup-storage
 
 ```cmd
 git clone https://github.com/radiantfalcon/OpenTunes.git
-cd OpenTunes
+cd OpenTunes/cli/legacy
 setup.bat
 opentunes.bat
 ```

@@ -30,9 +30,9 @@
   &nbsp;·&nbsp;
   <a href="#-screenshots">Screenshots</a>
   &nbsp;·&nbsp;
-  <a href="#-features">Features</a>
+  <a href="#-android-features">Features</a>
   &nbsp;·&nbsp;
-  <a href="docs/cli.md">CLI &amp; Termux</a>
+  <a href="cli/README.md">CLI &amp; Termux</a>
   &nbsp;·&nbsp;
   <a href="https://github.com/radiantfalcon/OpenTunes-desktop">Windows Desktop</a>
   &nbsp;·&nbsp;
@@ -53,6 +53,8 @@
 
 <h2 align="center"><picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/screenshots-dark.svg"><img src="docs/icons/screenshots-light.svg" width="38" height="38" align="absmiddle" alt=""></picture> Screenshots</h2>
 
+### Android
+
 <p align="center">
   <img src="docs/cards/01-search.webp" alt="Search and stream" width="32%">
   <img src="docs/cards/02-player.webp" alt="Color from every cover" width="32%">
@@ -63,7 +65,23 @@
   <img src="docs/cards/06-formats.webp" alt="Your format, your bitrate" width="32%">
 </p>
 
-## <picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/star-dark.svg"><img src="docs/icons/star-light.svg" width="38" height="38" align="absmiddle" alt=""></picture> Features
+### Terminal (CLI)
+
+<p align="center">
+  <img src="docs/cards/cli-aurora.webp" alt="OpenTunes terminal player with the Aurora theme on the Home screen" width="94%">
+</p>
+<p align="center">
+  <img src="docs/cards/cli-ember.webp" alt="OpenTunes terminal player with the Ember theme inside a Library playlist" width="94%">
+</p>
+<p align="center">
+  <img src="docs/cards/cli-sakura.webp" alt="OpenTunes terminal player with the Sakura theme showing search results" width="94%">
+</p>
+
+## Repository layout
+
+OpenTunes keeps two independent applications in one repository. The [Android app](android/) uses Kotlin and Compose. The [terminal app](cli/README.md) uses Rust and Ratatui. The [legacy Python terminal client](cli/legacy/README.md) remains available for older setups and Termux. Each client owns its playback or download code. A change in one directory does not update the others. See [SPEC.md](SPEC.md) for matching, metadata and output differences.
+
+## <picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/star-dark.svg"><img src="docs/icons/star-light.svg" width="38" height="38" align="absmiddle" alt=""></picture> Android features
 
 | Feature | What it does |
 |---|---|
@@ -74,7 +92,6 @@
 | **Dynamic album-art player** | Full-screen player samples cover colors for its ambient backdrop, with swipe-to-skip artwork, double-tap +/-10s seek, and `Up Next` queue controls |
 | **Offline library & playlists** | Scans your device music folder via MediaStore, groups folder playlists, lets you create and drag-reorder custom playlists, and tracks `Most repeated` plays |
 | **Material You & Liquid Glass** | Pure AMOLED black canvas with dynamic wallpaper accents, translucent floating mini-player and nav capsules, and 120Hz display refresh tuning |
-| **Cross-platform CLI & Termux UI** | Includes a Python CLI and Textual full-screen terminal interface for Linux, macOS, Windows, and Android Termux |
 
 <p align="center">
   <img src="docs/wave-loop.webp" alt="" width="100%">
@@ -85,23 +102,71 @@
 | Platform | Get it |
 |---|---|
 | **Android App** | Download `OpenTunes-v*.apk` from the [latest release](https://github.com/radiantfalcon/OpenTunes/releases/latest) (Android 8.0+). Verified `.sha256` checksums are attached to every release. |
-| **Android (Termux), Linux & macOS CLI** | Run the 1-line installer below, or follow the manual steps in [docs/cli.md](docs/cli.md). |
+| **Terminal (Linux, macOS, Windows)** | [Rust CLI and full-screen player](cli/README.md) with search, live streaming, downloaded playlists, cover art, an audio visualizer, Up Next queue, and mouse support. |
+| **Termux and legacy CLI** | [Python setup and flags](cli/legacy/README.md) |
 | **Windows Desktop App** | Native Rust desktop app with an installer at [radiantfalcon/OpenTunes-desktop](https://github.com/radiantfalcon/OpenTunes-desktop). |
 
-### Terminal quick install (Linux, macOS, Termux)
+### Terminal quick install
 
-```bash
-curl -fsSL https://raw.githubusercontent.com/radiantfalcon/OpenTunes/main/install.sh | bash
+**Linux and macOS:**
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/radiantfalcon/OpenTunes/main/cli/install.sh | sh
 ```
 
-Once installed, run `opentunes` to open the terminal dashboard, or pass a link or query directly:
+**Windows (PowerShell):**
 
-```bash
+```powershell
+irm https://raw.githubusercontent.com/radiantfalcon/OpenTunes/main/cli/install.ps1 | iex
+```
+
+Both installers pull the matching archive from the `cli-latest` release and verify it against `SHA256SUMS.txt`. The Linux x86-64 archive bundles audio-only FFmpeg 7.1.5, yt-dlp 2026.12.12, and the ALSA PulseAudio plugin in under 100 MB (Python 3.10+, curl, CA certificates, ALSA, OpenSSL 3, libopus, and libmp3lame are expected on the host). On macOS and Windows, the installers add `ffmpeg` and `yt-dlp` via Homebrew or winget when those package managers are available. If no prebuilt archive exists for your architecture, they fall back to `cargo install` when Rust is present.
+
+Verify your setup and open the player:
+
+```sh
+opentunes --check
+opentunes
+```
+
+For manual builds or packaging the Linux runtime archive yourself, read [cli/README.md](cli/README.md).
+
+### Terminal controls
+
+| Keys | Mouse or action |
+|---|---|
+| `1` to `4`, `Tab`, `Shift+Tab` | Click Home, Search, Library, or Settings |
+| `↑` `↓`, `j` `k`, `Home`, `End` | Move through the list, or scroll with the mouse wheel |
+| `Enter` | Play the selected track (building a queue from the visible list), open a playlist, or cycle a setting |
+| `/` or `2` | Jump to search to type a song/artist or paste a link (`↓` focuses results; `Enter` plays the highlighted row or the first result once it arrives) |
+| `Esc`, `Ctrl+U` | Return to search history, step back from a playlist, or clear the text field while editing |
+| `Space` | Pause or resume playback (or retry after a playback error) |
+| `p`, `n` | Previous or next track in the queue |
+| `←` `→`, `<` `>` | Seek 10 seconds back or forward, or click anywhere on the progress bar |
+| `–`, `+` (`=`) | Turn volume down or up in 5% steps |
+| `d`, `Shift+D` | Queue the selected track, or all remote tracks (and tagged mismatches) in the visible list |
+| `z`, `x` | Hold or resume waiting downloads (once idle, `z` retries incomplete tracks); `x` clears waiting and incomplete tracks |
+| `[`, `]` | Switch between downloaded playlists on Home (`Esc` returns to recently played) |
+| `r` | Refresh Home, Library, or the current search results |
+| `?`, `q`, `Ctrl+C` | Toggle the help overlay, or quit (saving held and incomplete downloads when no transfer is active) |
+
+You can also click the bottom transport buttons, the Home playlist cards, the `Search` submit and quick-action buttons, recent query chips, and tracks inside **Up Next**.
+
+### Terminal flags
+
+```sh
+opentunes                                                 # Start the full-screen player
+opentunes --tui "artist song"                             # Open the player with a search query (alias: -i)
+opentunes --list                                          # Print the local library
+opentunes --list "artist song"                            # Print matching tracks without downloading
+opentunes --search "artist song" -f mp3 -q 192k --lrc     # Download first match as 192k MP3 with .lrc lyrics
 opentunes "https://open.spotify.com/album/4m2880jivSbbyEGAKfITCa" -f flac
-opentunes --search "Blinding Lights The Weeknd" --lrc
+opentunes --batch links.txt -c 3 -o ./music               # Download a list (1 to 5 workers) into ./music
+opentunes ./recording.wav --no-lyrics -f opus             # Convert a local file without lyrics lookup
+opentunes --check                                         # Check curl, ffmpeg, and yt-dlp (alias: --diagnostics)
 ```
 
-All CLI flags, `config.json` options, Termux storage setup, and Windows batch instructions are covered in [docs/cli.md](docs/cli.md).
+Other flags: `-f`/`--format` (`mp3`, `flac`, `wav`, `opus`, `m4a`), `-q`/`--quality`/`--bitrate` (MP3 only: `128k` to `320k`), `-o`/`--output`, `-c`/`--concurrency` (`1` to `5`), `--lrc`, `--no-lyrics`, `--overwrite`, `--exact-uploads` (skip fallback matching and require the original YouTube ID), `--cookies-from-browser <BROWSER>`, `--help`, and `--version`.
 
 ## <picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/code-dark.svg"><img src="docs/icons/code-light.svg" width="38" height="38" align="absmiddle" alt=""></picture> Build it yourself
 
@@ -119,7 +184,7 @@ Requires JDK 17+ and Android SDK platform 34. Release APKs preserve the locked `
 ## <picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/handshake-dark.svg"><img src="docs/icons/handshake-light.svg" width="38" height="38" align="absmiddle" alt=""></picture> Contributing
 
 - **Report a bug**: Open an [issue](https://github.com/radiantfalcon/OpenTunes/issues) with your Android version or OS, app version, and steps to reproduce.
-- **Write code**: Fork the repo, create a branch, run `cd android && ./gradlew verifyAndroidIdentityLock testDebugUnitTest` (and `python3 -m unittest` or CLI checks if modifying `opentunes/`), and open a pull request.
+- **Write code**: Fork the repo, create a branch, run `cd android && ./gradlew verifyAndroidIdentityLock testDebugUnitTest` for Android or `cargo test --locked --manifest-path cli/Cargo.toml` for Rust, and open a pull request.
 
 ## <picture><source media="(prefers-color-scheme: dark)" srcset="docs/icons/gavel-dark.svg"><img src="docs/icons/gavel-light.svg" width="38" height="38" align="absmiddle" alt=""></picture> Disclaimer & Legal Notice
 

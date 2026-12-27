@@ -47,3 +47,4 @@ google-services.json
 .worktrees/
 graphify-out/
 graphify/
+/cli/target/

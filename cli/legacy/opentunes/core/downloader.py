@@ -137,6 +137,13 @@ class AudioDownloader:
 
                 generated_file = expected_files[0]
 
+                # A failed extraction can leave fragments from an earlier profile.
+                prefix = "https://www.youtube.com/watch?v="
+                if url_to_download.startswith(prefix):
+                    expected_id = url_to_download[len(prefix):].split("&", 1)[0]
+                    if generated_file.name != f"{expected_id}.{fmt}":
+                        raise RuntimeError("Downloaded file does not match the requested video or format")
+
                 if generated_file.stat().st_size < 100_000:
                     raise RuntimeError(f"Downloaded audio file is too small ({generated_file.stat().st_size} bytes)")
 
@@ -156,7 +163,15 @@ class AudioDownloader:
 
             except Exception as e:
                 last_err = e
-                time.sleep(0.5 * profile_idx)
+                # A different client cannot grant access to the same upload.
+                message = str(e).lower()
+                if any(reason in message for reason in (
+                    "sign in to confirm", "sign in to verify", "login required",
+                    "private video", "members-only", "too many requests", "http error 429",
+                )):
+                    break
+                if profile_idx < len(cls.CLIENT_PROFILES) and options.rate_limit_delay > 0:
+                    time.sleep(0.5 * profile_idx)
 
         try:
             shutil.rmtree(str(temp_dir), ignore_errors=True)

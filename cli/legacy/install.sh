@@ -89,15 +89,11 @@ fi
 echo "• Fetching OpenTunes repository..."
 if [ -d "$INSTALL_DIR/.git" ]; then
     echo "  Updating existing installation in $INSTALL_DIR..."
-    git -C "$INSTALL_DIR" pull --ff-only || {
-        echo "  Pull failed, re-cloning fresh..."
-        rm -rf "$INSTALL_DIR"
-        git clone --depth=1 "$REPO_URL" "$INSTALL_DIR"
-    }
+    git -C "$INSTALL_DIR" pull --ff-only
 else
-    rm -rf "$INSTALL_DIR"
     git clone --depth=1 "$REPO_URL" "$INSTALL_DIR"
 fi
+INSTALL_DIR="$INSTALL_DIR/cli/legacy"
 
 echo "• Setting up virtual environment..."
 "$PYTHON_CMD" -m venv "$INSTALL_DIR/.venv"

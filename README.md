@@ -68,13 +68,13 @@
 ### Terminal (CLI)
 
 <p align="center">
-  <img src="docs/cards/cli-aurora.webp" alt="OpenTunes terminal player with the Aurora theme on the Home screen" width="94%">
+  <img src="docs/cards/cli-01-stream.webp" alt="Stream in your terminal: live playback with album art, synced lyrics, and visualizer" width="94%">
 </p>
 <p align="center">
-  <img src="docs/cards/cli-ember.webp" alt="OpenTunes terminal player with the Ember theme inside a Library playlist" width="94%">
+  <img src="docs/cards/cli-02-search.webp" alt="Search and play fast: live search results with instant streaming and cover art" width="94%">
 </p>
 <p align="center">
-  <img src="docs/cards/cli-sakura.webp" alt="OpenTunes terminal player with the Sakura theme showing search results" width="94%">
+  <img src="docs/cards/cli-03-formats.webp" alt="Your format, your setup: format, bitrate, download workers, lyrics, and animated scenes" width="94%">
 </p>
 
 ## Repository layout

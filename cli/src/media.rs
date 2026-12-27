@@ -911,10 +911,11 @@ mod audio_tests {
         let pos = p.position;
         p.tick(0)?;
         assert_eq!(p.position, pos);
+        let forward = (pos + 10.).min(11.);
         p.seek(pos + 10.)?;
-        assert!(p.paused && p.position >= 10.);
+        assert!(p.paused && (p.position - forward).abs() < 0.01);
         p.seek(p.position - 10.)?;
-        assert!(p.position < 1.);
+        assert!((p.position - (forward - 10.)).abs() < 0.01 && p.position <= 1.01);
         p.toggle();
         assert!(!p.paused);
         // Seek to the last second of the WAV but advertise a longer song.

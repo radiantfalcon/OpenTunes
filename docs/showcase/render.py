@@ -270,12 +270,14 @@ def blocks(body):
                 )
 
 
-def section_panel(w, m):
+def section_panel(w, m, cuts=None):
     margin, pad = (12, 14) if m else (32, 24)
     start = margin + pad
     width = w - 2 * start
     size = 15 if m else 18
     gap = 14 if m else 20
+    if cuts is not None:
+        width -= 25  # leave space for the link arrow
     ink = "#e9ecf3"
     art = []
 
@@ -283,10 +285,23 @@ def section_panel(w, m):
         return f'<rect x="{x}" y="{y}" width="{width}" height="{height}" rx="{r}" fill="{fill}" fill-opacity="{alpha}"/>'
 
     def flow(x, y, value, limit, sz=size, bold=False, mono=False, color=ink):
+        target = next((label for label in link_labels if label in value), None)
+        pos = 0
         for line in wrap(value, limit, sz, bold, mono):
-            art.append(
-                text(x, y + sz, line, sz, color, 700 if bold else 400, mono=mono)
-            )
+            markup = text(x, y + sz, line, sz, color, 700 if bold else 400, mono=mono)
+            if target:
+                pos = value.index(line, pos)
+                start_at = value.index(target) - pos
+                lo = max(0, start_at)
+                hi = min(len(line), start_at + len(target))
+                if lo < hi:
+                    span = f'<tspan fill="{accent}" text-decoration="underline">{escape(line[lo:hi])}</tspan>'
+                    markup = markup.replace(
+                        ">" + escape(line) + "</text>",
+                        ">" + escape(line[:lo]) + span + escape(line[hi:]) + "</text>",
+                    )
+                pos += len(line)
+            art.append(markup)
             y += sz + 7
         return y
 
@@ -314,6 +329,8 @@ def section_panel(w, m):
             )
         y += head
         for row in rows[1:]:
+            if cuts is not None:
+                cuts.append(y)
             art.append(rect(start, y, width, 1, "white", 0.14))
             y += 12 if m else 16
             keysize = size - 1 if keys or three else size
@@ -338,6 +355,8 @@ def section_panel(w, m):
     art.append(text(start, y + 13, kicker, 11 if m else 14, accent, 700, mono=True))
     y = flow(start, y + 24, title, width, 22 if m else 34, True, color="white") + gap
     for kind, label, data in content:
+        if cuts is not None and desktop:
+            cuts.append(y - gap // 2)
         if kind == "table":
             y = table(y, data) + gap
         elif kind == "code":
@@ -420,12 +439,45 @@ for j, (href, label) in enumerate(nav):
     )
 title = "Available on"
 kicker = "01   /   PLATFORMS"
-lines = [
-    "   ·   ".join(
-        re.findall("<b>(.*?)</b>", source.split("<table")[1].split("</table>")[0])
+lines = []
+picture("platforms", title, panel)
+base = "https://github.com/radiantfalcon/OpenTunes"
+platforms = (
+    [
+        ("platform-windows", base + "-desktop/releases/latest", 33),
+        ("terminal", "#cli-usage", 34),
+        ("platform-android", base, 33),
+    ]
+    if desktop
+    else [
+        ("platform-android", base + "/releases/latest", 20),
+        ("platform-termux", "cli/legacy/README.md", 20),
+        ("platform-linux", "cli/README.md", 20),
+        ("platform-macos", "cli/README.md", 20),
+        ("platform-windows", base + "-desktop", 20),
+    ]
+)
+
+
+def platform_tile(w, m):
+    size = 38 if m else 52
+    icon = Path(f"docs/icons/{symbol}-dark.svg").read_text()
+    icon = icon.replace(
+        "<svg ", f'<svg x="{(w - size) / 2}" y="8" width="{size}" height="{size}" ', 1
     )
-]
-picture("platforms", lines[0], panel)
+    caption = text(w / 2, size + 25, label, 11 if m else 17, "white", 700, True)
+    return (
+        size + 46,
+        f'<rect width="{w}" height="{size + 36}" fill="{bg}" fill-opacity=".46"/>'
+        + icon
+        + caption,
+    )
+
+
+labels = re.findall("<b>(.*?)</b>", source.split("<table")[1].split("</table>")[0])
+for label, (symbol, link, span) in zip(labels, platforms, strict=True):
+    picture("os-" + symbol.removeprefix("platform-"), label, platform_tile, span, link)
+
 output.append('<a name="screenshots"></a>')
 for i, (path, alt) in enumerate(shots):
     if i in (0, 6):
@@ -458,14 +510,60 @@ for i, (path, alt) in enumerate(shots):
     (root / f"{i + 1}.md").write_text(
         f"{controls}\n\n[![{alt}](../../{path})](../../{path})\n\n{controls}\n"
     )
+
+
+def install_links(body):
+    # GitHub links whole images. Crop the same layout at row boundaries so
+    # each link works anywhere on its row without breaking the shader grid.
+    rows = [line for line in body.splitlines() if line and not line.startswith("|---")]
+    layouts = {}
+    for w in (390, 900):
+        cuts = []
+        height, art = section_panel(w, w == 390, cuts)
+        bounds = [0, *cuts, height]
+        if desktop:
+            bounds.pop(1)  # include the heading with the Windows installer
+        assert len(bounds) == len(rows) + 1
+        layouts[w] = (bounds, art)
+
+    for index, row in enumerate(rows):
+        match = re.search(r"\[([^]]+)\]\(([^)]+)\)", row)
+        link = match[2] if match else None
+
+        def stripe(w, m):
+            bounds, art = layouts[w]
+            top, bottom = bounds[index : index + 2]
+            h = bottom - top
+            result = f'<g transform="translate(0 {-top})">{art}</g>'
+            if link:
+                x = w - (35 if m else 66)
+                y = h - (h // 2 if index else (h - bounds[0]) // 4)
+                result += f'<path d="M-6 6L6 -6M-5 -6H6V5" transform="translate({x} {y})" stroke="{accent}" stroke-width="2" fill="none" stroke-linecap="round" stroke-linejoin="round"/>'
+            return h, result
+
+        key = slug if index == 0 else f"{slug}-{index}"
+        description = plain(row.strip("|").removeprefix("- ")).replace(" | ", " — ")
+        picture(
+            key, (title + " — " if index == 0 else "") + description, stripe, link=link
+        )
+
+
 for i, section in enumerate(sections, 3):
     title, body = section.strip().split("\n", 1)
     slug = re.sub("[^a-z0-9 -]", "", title.lower()).replace(" ", "-")
     output.append(f'<a name="{slug}"></a>')
     kicker = f"{i:02}   /   {name.upper()}"
+    link_labels = (
+        re.findall(r"\[([^]]+)\]\([^)]+\)", body)
+        if title == "Download & install"
+        else []
+    )
     content = list(blocks(body))
     alt = plain(re.sub(r"<[^>]*>", "", body).strip())
-    picture(slug, title + " — " + " ".join(alt.split()), section_panel)
+    if title == "Download & install":
+        install_links(body)
+    else:
+        picture(slug, title + " — " + " ".join(alt.split()), section_panel)
 assert all(percent == 0 for percent, _ in cursor.values())
 output.append("</p>")
 output.append(source.split("</h3>")[1].split("</p>")[1].strip() + "</p>")

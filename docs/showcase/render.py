@@ -9,6 +9,7 @@ from html import escape, unescape
 from pathlib import Path
 from functools import lru_cache
 from PIL import Image, ImageFont
+from waves import FRAMES, field, palette
 
 root = Path("docs/showcase")
 readme = Path("README.md")
@@ -18,10 +19,6 @@ desktop = "OpenTunes Desktop" in source
 name = "OpenTunes-desktop" if desktop else "OpenTunes"
 accent = "#e0e0e0" if desktop else "#93baff"
 bg = "#090909" if desktop else "#030714"
-# Frame strips from the public Cobalt Blocks (006) and Mono (008) previews.
-# https://www.nesdesign.co/shaders/ascii-006
-# https://www.nesdesign.co/shaders/ascii-008
-sheet = Image.open(root / "frames.png")
 shots = re.findall(r'<img src="(docs/cards/.*?)" alt="(.*?)"', source)
 output = []
 nav = re.findall(
@@ -52,37 +49,14 @@ row_height = {}
 cursor = {900: (0, 0), 390: (0, 0)}
 
 
-def reflect(n, last):
-    return last - abs(n % (2 * last) - last)
-
-
 def background(viewport, x, y, w, h):
     pitch = 6
     left, top = int(x // pitch), y // pitch
     cols = math.ceil((x + w) / pitch) - left
     rows = math.ceil((y + h) / pitch) - top
-    # Bend the sample coordinates gradually along the page. Reflected
-    # sampling extends the source without jumping back to its first row.
-    samples = []
-    for v in range(top, top + rows):
-        drift = 23 * math.sin(v / 43) + 13 * math.sin(v / 17)
-        for u in range(left, left + cols):
-            sx = reflect(round(u + (133 - viewport / pitch) / 2 + drift), 132)
-            sy = reflect(
-                round(
-                    v + 10 * math.sin(u / 17 + v / 31) + 6 * math.sin(u / 31 - v / 21)
-                ),
-                70,
-            )
-            samples.append(sy * 133 + sx)
-
-    strip = Image.new("P", (cols, rows * 48))
-    palette = sheet.getpalette()
-    if desktop:
-        palette = [max(0, min(255, 2 * (v - 12))) for v in palette]
-    strip.putpalette(palette)
-    pixels = sheet.tobytes()
-    strip.putdata([pixels[i * 71 * 133 + k] for i in range(48) for k in samples])
+    pixels = b"".join(field(left, top, cols, rows, viewport))
+    strip = Image.frombytes("P", (cols, rows * FRAMES), pixels)
+    strip.putpalette(palette())
     buf = io.BytesIO()
     strip.save(buf, "PNG")
     data = base64.b64encode(buf.getvalue()).decode()
@@ -92,7 +66,7 @@ def background(viewport, x, y, w, h):
         else '<rect x="1" y="1" width="4" height="4"/>'
     )
     dx, dy = left * pitch - x, top * pitch - y
-    duration = 4 if desktop else 6
+    duration = 8 if desktop else 9
     return f"""<defs>
 <pattern id="grid" x="{dx}" y="{dy}" width="6" height="6" patternUnits="userSpaceOnUse"><g fill="white">{cell}</g></pattern>
 <mask id="mesh"><rect width="100%" height="100%" fill="url(#grid)"/></mask>
@@ -101,8 +75,8 @@ def background(viewport, x, y, w, h):
 </defs>
 <style>text:not([fill="{bg}"]){{paint-order:stroke;stroke:{bg};stroke-width:2px;stroke-linejoin:round}}
 .copy text:not([fill="{bg}"]){{stroke:none}}
-@media(prefers-reduced-motion:no-preference){{.flow{{animation:flow {duration}s steps(47,end) infinite alternate}}@keyframes flow{{to{{transform:translateY(-{rows * pitch * 47}px)}}}}}}</style>
-<g mask="url(#mesh)"><image class="flow" x="{dx}" y="{dy}" width="{cols * pitch}" height="{rows * pitch * 48}" preserveAspectRatio="none" style="image-rendering:pixelated" href="data:image/png;base64,{data}"/></g>
+@media(prefers-reduced-motion:no-preference){{.flow{{animation:flow {duration}s steps({FRAMES},end) infinite}}@keyframes flow{{to{{transform:translateY(-{rows * pitch * FRAMES}px)}}}}}}</style>
+<g mask="url(#mesh)"><image class="flow" x="{dx}" y="{dy}" width="{cols * pitch}" height="{rows * pitch * FRAMES}" preserveAspectRatio="none" style="image-rendering:pixelated" href="data:image/png;base64,{data}"/></g>
 <rect width="100%" height="100%" fill="url(#light)"/>"""
 
 

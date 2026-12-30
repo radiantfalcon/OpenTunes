@@ -1,4 +1,4 @@
-"""Run with Pillow from repo root. Edit the Markdown inside README's details first."""
+"""Run with Pillow and Liberation Sans from repo root. Edit the Markdown inside README's details first."""
 
 import base64
 import io
@@ -7,7 +7,8 @@ import re
 import textwrap
 from html import escape, unescape
 from pathlib import Path
-from PIL import Image
+from functools import lru_cache
+from PIL import Image, ImageFont
 
 root = Path("docs/showcase")
 readme = Path("README.md")
@@ -99,6 +100,7 @@ def background(viewport, x, y, w, h):
 <stop stop-color="{bg}" stop-opacity=".61"/><stop offset=".54" stop-color="{bg}" stop-opacity=".68"/><stop offset="1" stop-color="{bg}" stop-opacity=".17"/></linearGradient>
 </defs>
 <style>text:not([fill="{bg}"]){{paint-order:stroke;stroke:{bg};stroke-width:2px;stroke-linejoin:round}}
+.copy text:not([fill="{bg}"]){{stroke:none}}
 @media(prefers-reduced-motion:no-preference){{.flow{{animation:flow {duration}s steps(47,end) infinite alternate}}@keyframes flow{{to{{transform:translateY(-{rows * pitch * 47}px)}}}}}}</style>
 <g mask="url(#mesh)"><image class="flow" x="{dx}" y="{dy}" width="{cols * pitch}" height="{rows * pitch * 48}" preserveAspectRatio="none" style="image-rendering:pixelated" href="data:image/png;base64,{data}"/></g>
 <rect width="100%" height="100%" fill="url(#light)"/>"""
@@ -166,7 +168,11 @@ def hero(w, m):
             y += size + 7
             art += text(x, y, line, size, color, 600 if color == "white" else 400)
         y += 7
-    return y + 33, art
+    return (
+        y + 33,
+        f'<rect x="{x / 2}" y="10" width="{w - x}" height="{y + 13}" rx="16" fill="{bg}" fill-opacity=".32"/>'
+        + art,
+    )
 
 
 def panel(w, m):
@@ -192,7 +198,192 @@ def panel(w, m):
                 700 if bold else 400,
                 mono=code,
             )
-    return y + 32, art
+    return (
+        y + 32,
+        f'<rect x="{x / 2}" y="6" width="{w - x}" height="{y + 20}" rx="16" fill="{bg}" fill-opacity=".42"/>'
+        + art,
+    )
+
+
+@lru_cache
+def font(size, bold):
+    # Liberation Sans is metrically compatible with Arial.
+    return ImageFont.truetype(
+        "LiberationSans-" + ("Bold" if bold else "Regular") + ".ttf", size
+    )
+
+
+def wrap(value, width, size, bold, mono):
+    def fits(s):
+        return (
+            len(s) * size * 0.63 if mono else font(size, bold).getlength(s) * 1.05
+        ) <= width
+
+    line = ""
+    for word in value.split():
+        candidate = (line + " " + word).strip()
+        if fits(candidate):
+            line = candidate
+            continue
+        if line:
+            yield line
+        line = word
+        while not fits(line):
+            cut = len(line) - 1
+            while cut > 1 and not fits(line[:cut]):
+                cut -= 1
+            yield line[:cut]
+            line = line[cut:]
+    if line:
+        yield line
+
+
+def blocks(body):
+    """Preserve Markdown row boundaries, fenced examples and list items."""
+    for block in re.split(r"\n\s*\n", body.strip()):
+        if block.startswith("<"):
+            continue
+        rows = block.splitlines()
+        if block.startswith("```"):
+            yield "code", rows[0][3:], rows[1:-1]
+        elif block.startswith("|"):
+            yield (
+                "table",
+                "",
+                [
+                    [plain(c.strip()) for c in r.strip("|").split("|")]
+                    for r in rows
+                    if not r.startswith("|---")
+                ],
+            )
+        else:
+            for row in rows:
+                item = row.startswith("- ")
+                row = row.removeprefix("- ")
+                label, _, rest = (
+                    row[2:].partition("**") if row.startswith("**") else ("", "", row)
+                )
+                yield (
+                    "item" if item else "paragraph",
+                    label,
+                    plain(rest.removeprefix(": ")),
+                )
+
+
+def section_panel(w, m):
+    margin, pad = (12, 14) if m else (32, 24)
+    start = margin + pad
+    width = w - 2 * start
+    size = 15 if m else 18
+    gap = 14 if m else 20
+    ink = "#e9ecf3"
+    art = []
+
+    def rect(x, y, width, height, fill, alpha, r=0):
+        return f'<rect x="{x}" y="{y}" width="{width}" height="{height}" rx="{r}" fill="{fill}" fill-opacity="{alpha}"/>'
+
+    def flow(x, y, value, limit, sz=size, bold=False, mono=False, color=ink):
+        for line in wrap(value, limit, sz, bold, mono):
+            art.append(
+                text(x, y + sz, line, sz, color, 700 if bold else 400, mono=mono)
+            )
+            y += sz + 7
+        return y
+
+    def table(y, rows):
+        # On phones pair each description with its own label and shortcut.
+        three = len(rows[0]) == 3
+        keys = rows[0][0] == "Keys"
+        cols = [0, 208, 300] if three else [0, 232]
+        if m:
+            cols = [0, width - 68] if three else [0]
+        head = 38 if m else 44
+        art.append(rect(margin, y, w - 2 * margin, head, accent, 0.13))
+        labels = rows[0] if not m else ["  /  ".join(rows[0])]
+        for offset, label in zip(cols, labels):
+            art.append(
+                text(
+                    start + offset,
+                    y + head // 2 + 5,
+                    label.upper(),
+                    12 if m else 14,
+                    accent,
+                    700,
+                    mono=True,
+                )
+            )
+        y += head
+        for row in rows[1:]:
+            art.append(rect(start, y, width, 1, "white", 0.14))
+            y += 12 if m else 16
+            keysize = size - 1 if keys or three else size
+            key_end = flow(
+                start,
+                y,
+                row[0],
+                cols[1] - 12 if len(cols) > 1 else width,
+                keysize,
+                True,
+                keys or three,
+                accent,
+            )
+            if three:
+                flow(start + cols[1], y, row[1], 62, keysize, True, True, accent)
+            offset = 0 if m else cols[-1]
+            end = flow(start + offset, key_end + 4 if m else y, row[-1], width - offset)
+            y = max(key_end, end) + (9 if m else 13)
+        return y
+
+    y = 24 if m else 36
+    art.append(text(start, y + 13, kicker, 11 if m else 14, accent, 700, mono=True))
+    y = flow(start, y + 24, title, width, 22 if m else 34, True, color="white") + gap
+    for kind, label, data in content:
+        if kind == "table":
+            y = table(y, data) + gap
+        elif kind == "code":
+            top = y
+            inset = 10 if m else 16
+            y += inset
+            code = []
+            for command in data:
+                cmd, sep, note = command.partition("  # ")
+                if sep:
+                    code.append(("# " + note, "#afb6c4"))
+                code.append((cmd.rstrip(), accent))
+            for line, color in code:
+                y = flow(
+                    start + inset,
+                    y,
+                    line,
+                    width - 2 * inset,
+                    13 if m else 16,
+                    mono=True,
+                    color=color,
+                )
+                if color == accent:
+                    y += 6
+            y += inset - 6
+            art.insert(0, rect(start, top, width, y - top, "black", 0.46, 9))
+            art.append(rect(start, top, 3, y - top, accent, 0.8, 1))
+            y += gap
+        else:
+            inset = 16 if kind == "item" else 0
+            if inset:
+                art.append(
+                    f'<circle cx="{start + 3}" cy="{y + size - 5}" r="3" fill="{accent}"/>'
+                )
+            if label:
+                y = (
+                    flow(
+                        start + inset, y, label, width - inset, bold=True, color=accent
+                    )
+                    + 3
+                )
+            y = flow(start + inset, y, data, width - inset)
+            y += gap if data else 4
+    h = y + (10 if m else 16)
+    shell = rect(margin, 6, w - 2 * margin, h - 12, bg, 0.58, 16)
+    return h, shell + '<g class="copy">' + "".join(art) + "</g>"
 
 
 def button(w, m):
@@ -272,18 +463,9 @@ for i, section in enumerate(sections, 3):
     slug = re.sub("[^a-z0-9 -]", "", title.lower()).replace(" ", "-")
     output.append(f'<a name="{slug}"></a>')
     kicker = f"{i:02}   /   {name.upper()}"
-    lines = []
-    code = False
-    for row in body.splitlines():
-        if row.startswith("```"):
-            code = not code
-        elif row.startswith("|"):
-            if not row.startswith("|---"):
-                cells = [s.strip() for s in row.strip("|").split("|")]
-                lines.extend(["**" + "   ".join(cells[:-1]) + "**", cells[-1]])
-        elif row.strip() and not row.strip().startswith("<"):
-            lines.append("`" + row if code else row)
-    picture(slug, title + " — " + " ".join(map(plain, lines)), panel)
+    content = list(blocks(body))
+    alt = plain(re.sub(r"<[^>]*>", "", body).strip())
+    picture(slug, title + " — " + " ".join(alt.split()), section_panel)
 assert all(percent == 0 for percent, _ in cursor.values())
 output.append("</p>")
 output.append(source.split("</h3>")[1].split("</p>")[1].strip() + "</p>")

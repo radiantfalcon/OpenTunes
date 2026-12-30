@@ -90,11 +90,15 @@ def picture(key, alt, draw, width=100, link=None):
 def hero(w, m):
     x = 22 if m else 48
     y = 46 if m else 64
-    art = ""
-    for j, height in enumerate([10, 21, 32, 17, 25, 12]):
-        art += f'<rect x="{x + j * 6}" y="{y - height / 2}" width="4" height="{height}" rx="2" fill="{accent}"/>'
+    logo = base64.b64encode((root / "logo.png").read_bytes()).decode()
+    art = f"""<g transform="translate({x} {y - 25})">
+<clipPath id="icon"><rect width="50" height="50" rx="12"/></clipPath>
+<rect width="50" height="50" rx="12" fill="black"/>
+<image style="animation:none" width="50" height="50" clip-path="url(#icon)" href="data:image/png;base64,{logo}"/>
+<rect width="50" height="50" rx="12" fill="none" stroke="white" stroke-opacity=".22"/>
+</g>"""
     art += text(
-        x + 50,
+        x + 65,
         y + 5,
         "WINDOWS   /   RUST" if desktop else "ANDROID   /   TERMINAL",
         13,

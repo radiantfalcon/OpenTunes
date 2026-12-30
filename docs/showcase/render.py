@@ -2,6 +2,7 @@
 
 import base64
 import io
+import math
 import re
 import textwrap
 from html import escape, unescape
@@ -44,41 +45,80 @@ def text(x, y, s, size, color="white", weight=400, center=False, mono=False):
     )
 
 
-def background(w, h, opacity):
-    # Crop each sampled frame before embedding so small panels stay lightweight.
-    rows = min(71, (h + 5) // 6)
-    cols = min(133, (w + 5) // 6)
-    strip = Image.new("P", (cols, 48 * rows))
-    strip.putpalette(sheet.getpalette())
-    for i in range(48):
-        strip.paste(sheet.crop((0, i * 71, cols, i * 71 + rows)), (0, i * rows))
+# Each viewport has a separate page cursor. Adjacent SVGs share even the
+# fractional cells at their edges, including the narrow navigation links.
+row_height = {}
+cursor = {900: (0, 0), 390: (0, 0)}
+
+
+def reflect(n, last):
+    return last - abs(n % (2 * last) - last)
+
+
+def background(viewport, x, y, w, h):
+    pitch = 6
+    left, top = int(x // pitch), y // pitch
+    cols = math.ceil((x + w) / pitch) - left
+    rows = math.ceil((y + h) / pitch) - top
+    # Bend the sample coordinates gradually along the page. Reflected
+    # sampling extends the source without jumping back to its first row.
+    samples = []
+    for v in range(top, top + rows):
+        drift = 23 * math.sin(v / 43) + 13 * math.sin(v / 17)
+        for u in range(left, left + cols):
+            sx = reflect(round(u + (133 - viewport / pitch) / 2 + drift), 132)
+            sy = reflect(
+                round(
+                    v + 10 * math.sin(u / 17 + v / 31) + 6 * math.sin(u / 31 - v / 21)
+                ),
+                70,
+            )
+            samples.append(sy * 133 + sx)
+
+    strip = Image.new("P", (cols, rows * 48))
+    palette = sheet.getpalette()
+    if desktop:
+        palette = [max(0, min(255, 2 * (v - 12))) for v in palette]
+    strip.putpalette(palette)
+    pixels = sheet.tobytes()
+    strip.putdata([pixels[i * 71 * 133 + k] for i in range(48) for k in samples])
     buf = io.BytesIO()
-    strip.save(buf, "PNG", bits=8)
+    strip.save(buf, "PNG")
     data = base64.b64encode(buf.getvalue()).decode()
     cell = (
-        '<path d="M2 1h2v1H2zM1 2h1v2H1zM4 2h1v2H4zM2 4h2v1H2z"/>'
+        '<path d="M2 0h2v1H2zM1 1h1v3H1zM4 1h1v3H4zM2 4h2v1H2z"/>'
         if desktop
         else '<rect x="1" y="1" width="4" height="4"/>'
     )
+    dx, dy = left * pitch - x, top * pitch - y
+    duration = 4 if desktop else 6
     return f"""<defs>
-<pattern id="grid" width="6" height="6" patternUnits="userSpaceOnUse"><g fill="white">{cell}</g></pattern>
+<pattern id="grid" x="{dx}" y="{dy}" width="6" height="6" patternUnits="userSpaceOnUse"><g fill="white">{cell}</g></pattern>
 <mask id="mesh"><rect width="100%" height="100%" fill="url(#grid)"/></mask>
-<linearGradient id="fade"><stop stop-color="{bg}" stop-opacity=".99"/><stop offset=".48" stop-color="{bg}" stop-opacity=".86"/><stop offset="1" stop-color="{bg}" stop-opacity=".04"/></linearGradient>
-<pattern id="field" width="{w}" height="{rows * 6}" patternUnits="userSpaceOnUse">
-<image width="{w}" height="{rows * 6 * 48}" preserveAspectRatio="none" style="image-rendering:pixelated" href="data:image/png;base64,{data}"/>
-</pattern></defs>
-<style>@media(prefers-reduced-motion:no-preference){{image{{animation:flow 7s steps(47,end) infinite alternate}}@keyframes flow{{to{{transform:translateY(-{rows * 6 * 47}px)}}}}}}</style>
-<rect width="100%" height="100%" mask="url(#mesh)" fill="url(#field)" opacity="{opacity}"/>
-<rect width="100%" height="100%" fill="url(#fade)"/>"""
+<linearGradient id="light" gradientUnits="userSpaceOnUse" x1="{-x}" x2="{viewport - x}">
+<stop stop-color="{bg}" stop-opacity=".61"/><stop offset=".54" stop-color="{bg}" stop-opacity=".68"/><stop offset="1" stop-color="{bg}" stop-opacity=".17"/></linearGradient>
+</defs>
+<style>text:not([fill="{bg}"]){{paint-order:stroke;stroke:{bg};stroke-width:2px;stroke-linejoin:round}}
+@media(prefers-reduced-motion:no-preference){{.flow{{animation:flow {duration}s steps(47,end) infinite alternate}}@keyframes flow{{to{{transform:translateY(-{rows * pitch * 47}px)}}}}}}</style>
+<g mask="url(#mesh)"><image class="flow" x="{dx}" y="{dy}" width="{cols * pitch}" height="{rows * pitch * 48}" preserveAspectRatio="none" style="image-rendering:pixelated" href="data:image/png;base64,{data}"/></g>
+<rect width="100%" height="100%" fill="url(#light)"/>"""
 
 
 def picture(key, alt, draw, width=100, link=None):
     paths = []
     for viewport, suffix in [(900, ""), (390, "-small")]:
-        w = round(viewport * width / 100)
-        h, art, alpha = draw(w, viewport == 390)
+        percent, y = cursor[viewport]
+        x = viewport * percent / 100
+        w = viewport * width / 100
+        h, art = draw(w, viewport == 390)
+        if percent:
+            assert h == row_height[viewport], "Uneven row"
+        row_height[viewport] = h
+        percent += width
+        assert percent <= 100
+        cursor[viewport] = (0, y + h) if percent == 100 else (percent, y)
         path = root / f"{key}{suffix}.svg"
-        field = background(w, h, alpha) if alpha else ""
+        field = background(viewport, x, y, w, h)
         path.write_text(
             f'<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 {w} {h}" width="{w}" height="{h}"><rect width="100%" height="100%" fill="{bg}"/>{field}{art}</svg>\n'
         )
@@ -126,7 +166,7 @@ def hero(w, m):
             y += size + 7
             art += text(x, y, line, size, color, 600 if color == "white" else 400)
         y += 7
-    return y + 33, art, 0.95
+    return y + 33, art
 
 
 def panel(w, m):
@@ -152,13 +192,13 @@ def panel(w, m):
                 700 if bold else 400,
                 mono=code,
             )
-    return y + 32, art, 0.46 if not lines else 0.17
+    return y + 32, art
 
 
 def button(w, m):
     h = 50 if m else 65
     color = accent if label == "Download" else bg
-    art = f'<rect width="{w}" height="{h}" fill="{color}" stroke="{accent}" stroke-opacity=".25"/>'
+    art = f'<rect width="{w}" height="{h}" fill="{color}" fill-opacity="{0.86 if color == accent else 0.12}" stroke="{accent}" stroke-opacity=".25"/>'
     return (
         h,
         art
@@ -171,7 +211,6 @@ def button(w, m):
             700,
             True,
         ),
-        0,
     )
 
 
@@ -207,10 +246,19 @@ for i, (path, alt) in enumerate(shots):
         kicker = "02   /   SELECT A SCREENSHOT TO EXPAND"
         lines = []
         picture("gallery" + str(i), title, panel)
-    width = 50 if desktop else (100 if i >= 6 else [33, 34, 33][i % 3])
-    output.append(
-        f'<a href="{root}/{i + 1}.md"><img align="top" width="{width}%" src="{path}" alt="{alt}"></a>'
-    )
+
+    # Keep the original screenshot intact and reveal the field in the gutters.
+    def thumbnail(w, m):
+        pad = 9 if m else 17
+        width = (round(w * 100 / span / 3) if span in (33, 34) else w) - 2 * pad
+        with Image.open(path) as shot:
+            height = round(width * shot.height / shot.width)
+        data = base64.b64encode(Path(path).read_bytes()).decode()
+        art = f'<image x="{(w - width) / 2}" y="{pad}" width="{width}" height="{height}" href="data:image/webp;base64,{data}"/>'
+        return height + 2 * pad, art
+
+    span = 50 if desktop else (100 if i >= 6 else [33, 34, 33][i % 3])
+    picture(f"shot{i + 1}", alt, thumbnail, span, f"{root}/{i + 1}.md")
     count = len(shots)
     controls = (
         f"[← Previous]({(i - 1) % count + 1}.md)　 **{i + 1:02} / {count:02}**　 "
@@ -236,6 +284,7 @@ for i, section in enumerate(sections, 3):
         elif row.strip() and not row.strip().startswith("<"):
             lines.append("`" + row if code else row)
     picture(slug, title + " — " + " ".join(map(plain, lines)), panel)
+assert all(percent == 0 for percent, _ in cursor.values())
 output.append("</p>")
 output.append(source.split("</h3>")[1].split("</p>")[1].strip() + "</p>")
 output.append("<details>\n" + marker + "\n\n" + source + "\n\n</details>\n")

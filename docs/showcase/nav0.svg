@@ -1,1 +1,10 @@
-<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 135 65" width="135" height="65"><rect width="100%" height="100%" fill="#030714"/><rect width="135" height="65" fill="#93baff" stroke="#93baff" stroke-opacity=".25"/><text x="67.5" y="37.5" text-anchor="middle" font-family="Arial, sans-serif" font-weight="700" font-size="16" fill="#030714">Download</text></svg>
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 135.0 65" width="135.0" height="65"><rect width="100%" height="100%" fill="#030714"/><defs>
+<pattern id="grid" x="0.0" y="-2" width="6" height="6" patternUnits="userSpaceOnUse"><g fill="white"><rect x="1" y="1" width="4" height="4"/></g></pattern>
+<mask id="mesh"><rect width="100%" height="100%" fill="url(#grid)"/></mask>
+<linearGradient id="light" gradientUnits="userSpaceOnUse" x1="-0.0" x2="900.0">
+<stop stop-color="#030714" stop-opacity=".61"/><stop offset=".54" stop-color="#030714" stop-opacity=".68"/><stop offset="1" stop-color="#030714" stop-opacity=".17"/></linearGradient>
+</defs>
+<style>text:not([fill="#030714"]){paint-order:stroke;stroke:#030714;stroke-width:2px;stroke-linejoin:round}
+@media(prefers-reduced-motion:no-preference){.flow{animation:flow 6s steps(47,end) infinite alternate}@keyframes flow{to{transform:translateY(-3384px)}}}</style>
+<g mask="url(#mesh)"><image class="flow" x="0.0" y="-2" width="138" height="3456" preserveAspectRatio="none" style="image-rendering:pixelated" href="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAABcAAAJACAMAAABR4A30AAAAYFBMVEXP4P+70P+nwP99kcJ1iMJuhMJkesJfeMJQbMJCYcEuQ4coPIYjOYYeM4QZMYYXLX0ULHwOHlUUFT0KFT0JFTwLEzQIEzYHEjQHETAGDywGDioGDikFDigECh4CBA4CBAwbzUOVAAAAsElEQVR4nO3V2wnAIBAFUcsQ1sX+u4wF7BUUgyZOPo8S1iGPVIPLak2RZ4+9LYTu2eL9nmOvYr90Mc/LbqKDmbiPiflttMOe8w676OAWPydt4bI+ooN6Tj7yXixz+vRd9vnp+zLcR51X9Tlsfvpsdvr0ffA/rvbf9l1y1YE+c666nTYnjuPrvaj9pWyZ5zSnz6zTp+/0wXEcx3Ecx3Ecx3Ecx3Ecx3Ecx3Ecx3EcP8IfE6BDhd8TyCEAAAAASUVORK5CYII="/></g>
+<rect width="100%" height="100%" fill="url(#light)"/><rect width="135.0" height="65" fill="#93baff" fill-opacity="0.86" stroke="#93baff" stroke-opacity=".25"/><text x="67.5" y="37.5" text-anchor="middle" font-family="Arial, sans-serif" font-weight="700" font-size="16" fill="#030714">Download</text></svg>
